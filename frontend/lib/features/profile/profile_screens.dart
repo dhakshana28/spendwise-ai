@@ -1,0 +1,387 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+import '../../core/theme/app_theme.dart';
+import '../../providers/app_providers.dart';
+import '../../shared/widgets/common_widgets.dart';
+
+class NotificationsScreen extends StatefulWidget {
+  const NotificationsScreen({super.key});
+
+  @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  List<Map<String, dynamic>> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await context.read<AuthController>().api.get('/notifications') as Map<String, dynamic>;
+      if (mounted) {
+        setState(() {
+          _items = List<Map<String, dynamic>>.from((res['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Notifications & Alerts')),
+      body: _loading
+          ? const LoadingSkeletonList()
+          : _error != null
+              ? ErrorBannerView(message: _error!, onRetry: _load)
+              : _items.isEmpty
+                  ? const EmptyStateView(
+                      icon: Icons.notifications_none_rounded,
+                      title: 'All Caught Up',
+                      message: 'Alerts are generated dynamically from your real EMIs, maturities, cash flow, and emergency fund status.',
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _items.length,
+                      itemBuilder: (_, i) {
+                        final n = _items[i];
+                        final sev = n['severity']?.toString();
+                        final color = sev == 'critical' ? AppColors.expense : (sev == 'warning' ? AppColors.warning : AppColors.info);
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: ListTile(
+                            leading: Icon(Icons.notifications_active_outlined, color: color),
+                            title: Text(n['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text(n['message'].toString()),
+                            trailing: n['is_read'] == true
+                                ? const Icon(Icons.done_all, size: 18, color: AppColors.mutedLight)
+                                : TextButton(
+                                    onPressed: () async {
+                                      await context.read<AuthController>().api.post('/notifications/${n['id']}/read');
+                                      _load();
+                                    },
+                                    child: const Text('Mark read'),
+                                  ),
+                          ),
+                        );
+                      },
+                    ),
+    );
+  }
+}
+
+class ProfileScreen extends StatefulWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  bool _busy = false;
+
+  Future<void> _downloadReport() async {
+    setState(() => _busy = true);
+    try {
+      final bytes = await context.read<AuthController>().api.getBytes('/reports/pdf');
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/SpendWise_Financial_Report.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'SpendWise AI Financial Report'));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Report failed: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportJson() async {
+    setState(() => _busy = true);
+    try {
+      final data = await context.read<AuthController>().api.get('/auth/export-data');
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/SpendWise_Data_Export.json');
+      await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'SpendWise AI Data Export'));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteAllData() async {
+    final ok = await confirmDestructiveAction(
+      context,
+      title: 'Delete All Financial Data',
+      message: 'This permanently removes all your accounts, transactions, loans, goals, and reports from the server. This cannot be undone.',
+      confirmLabel: 'Purge Data',
+    );
+    if (!ok || !mounted) return;
+    try {
+      await context.read<AuthController>().api.delete('/auth/delete-data');
+      if (mounted) {
+        context.read<AuthController>().triggerRefresh();
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All financial data deleted.')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    final theme = context.watch<ThemeController>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Profile & Settings')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: AppColors.primary.withValues(alpha: 0.14),
+                child: const Icon(Icons.person_rounded, color: AppColors.primary),
+              ),
+              title: Text(auth.email ?? 'SpendWise User', style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('UID: ${auth.userId ?? '—'}'),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SectionHeader(title: 'Financial Profile & Reports'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.badge_outlined),
+                  title: const Text('Financial Profile Setup'),
+                  subtitle: const Text('Income, living expenses, risk tolerance & emergency months'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FinancialProfileScreen())),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.picture_as_pdf_outlined, color: AppColors.expense),
+                  title: const Text('Generate & Share PDF Report'),
+                  trailing: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.share_outlined),
+                  onTap: _busy ? null : _downloadReport,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.notifications_outlined),
+                  title: const Text('Notifications & Alerts'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsScreen())),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          SectionHeader(title: 'Appearance'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: SegmentedButton<ThemeMode>(
+                segments: const [
+                  ButtonSegment(value: ThemeMode.system, label: Text('System')),
+                  ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                  ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                ],
+                selected: {theme.mode},
+                onSelectionChanged: (s) => theme.setMode(s.first),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SectionHeader(title: 'Privacy & Data Management'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.download_outlined),
+                  title: const Text('Export All Data (JSON)'),
+                  onTap: _busy ? null : _exportJson,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_outlined, color: AppColors.expense),
+                  title: const Text('Delete All My Financial Data', style: TextStyle(color: AppColors.expense)),
+                  onTap: _deleteAllData,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          OutlinedButton.icon(
+            onPressed: () => auth.signOut(),
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class FinancialProfileScreen extends StatefulWidget {
+  const FinancialProfileScreen({super.key});
+
+  @override
+  State<FinancialProfileScreen> createState() => _FinancialProfileScreenState();
+}
+
+class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
+  final _nameCtrl = TextEditingController();
+  final _salaryCtrl = TextEditingController(text: '0');
+  final _addIncCtrl = TextEditingController(text: '0');
+  final _expCtrl = TextEditingController(text: '0');
+  final _obCtrl = TextEditingController(text: '0');
+  final _emMonthsCtrl = TextEditingController(text: '6');
+  String _empType = 'salaried';
+  String _risk = 'moderate';
+  bool _loading = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _salaryCtrl.dispose();
+    _addIncCtrl.dispose();
+    _expCtrl.dispose();
+    _obCtrl.dispose();
+    _emMonthsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await context.read<AuthController>().api.get('/profile');
+      if (res is Map<String, dynamic> && mounted) {
+        _nameCtrl.text = res['full_name']?.toString() ?? '';
+        _salaryCtrl.text = (res['monthly_take_home_salary'] ?? 0).toString();
+        _addIncCtrl.text = (res['additional_monthly_income'] ?? 0).toString();
+        _expCtrl.text = (res['monthly_living_expenses_estimate'] ?? 0).toString();
+        _obCtrl.text = (res['existing_obligations_estimate'] ?? 0).toString();
+        _emMonthsCtrl.text = (res['preferred_emergency_months'] ?? 6).toString();
+        _empType = res['employment_type']?.toString() ?? 'salaried';
+        _risk = res['risk_tolerance']?.toString() ?? 'moderate';
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _save() async {
+    if (_nameCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Full name is required')));
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await context.read<AuthController>().api.put('/profile', data: {
+        'full_name': _nameCtrl.text.trim(),
+        'employment_type': _empType,
+        'monthly_take_home_salary': double.tryParse(_salaryCtrl.text.trim()) ?? 0,
+        'additional_monthly_income': double.tryParse(_addIncCtrl.text.trim()) ?? 0,
+        'monthly_living_expenses_estimate': double.tryParse(_expCtrl.text.trim()) ?? 0,
+        'existing_obligations_estimate': double.tryParse(_obCtrl.text.trim()) ?? 0,
+        'preferred_emergency_months': int.tryParse(_emMonthsCtrl.text.trim()) ?? 6,
+        'risk_tolerance': _risk,
+      });
+      if (mounted) {
+        context.read<AuthController>().triggerRefresh();
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Financial profile saved.')));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Financial Profile Setup')),
+      body: _loading
+          ? const LoadingSkeletonList()
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const DisclaimerChip(
+                  text: 'Profile estimates are stored separately from actual recorded transactions to prevent double counting.',
+                ),
+                const SizedBox(height: 14),
+                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Full Name')),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _empType,
+                  decoration: const InputDecoration(labelText: 'Employment Type'),
+                  items: const [
+                    DropdownMenuItem(value: 'salaried', child: Text('Salaried')),
+                    DropdownMenuItem(value: 'self_employed', child: Text('Self-Employed')),
+                    DropdownMenuItem(value: 'irregular', child: Text('Irregular Income')),
+                    DropdownMenuItem(value: 'student', child: Text('Student')),
+                    DropdownMenuItem(value: 'retired', child: Text('Retired')),
+                  ],
+                  onChanged: (v) => setState(() => _empType = v!),
+                ),
+                const SizedBox(height: 12),
+                TextField(controller: _salaryCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Monthly Take-Home Salary (INR)', prefixText: '₹ ')),
+                const SizedBox(height: 12),
+                TextField(controller: _addIncCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Additional Monthly Income (INR)', prefixText: '₹ ')),
+                const SizedBox(height: 12),
+                TextField(controller: _expCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Estimated Monthly Living Expenses (INR)', prefixText: '₹ ')),
+                const SizedBox(height: 12),
+                TextField(controller: _obCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Existing Monthly Obligations / EMIs (INR)', prefixText: '₹ ')),
+                const SizedBox(height: 12),
+                TextField(controller: _emMonthsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Preferred Emergency Fund Coverage (months)')),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _risk,
+                  decoration: const InputDecoration(labelText: 'Risk Tolerance'),
+                  items: const [
+                    DropdownMenuItem(value: 'conservative', child: Text('Conservative')),
+                    DropdownMenuItem(value: 'moderate', child: Text('Moderate')),
+                    DropdownMenuItem(value: 'aggressive', child: Text('Aggressive')),
+                  ],
+                  onChanged: (v) => setState(() => _risk = v!),
+                ),
+                const SizedBox(height: 20),
+                FilledButton(onPressed: _saving ? null : _save, child: const Text('Save Financial Profile')),
+              ],
+            ),
+    );
+  }
+}

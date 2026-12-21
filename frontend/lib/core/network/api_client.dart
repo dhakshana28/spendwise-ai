@@ -1,0 +1,344 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import '../constants/app_constants.dart';
+
+class ApiException implements Exception {
+  ApiException({required this.message, this.statusCode, this.code});
+
+  final String message;
+  final int? statusCode;
+  final String? code;
+
+  @override
+  String toString() => message;
+}
+
+/// Centralized cloud-ready REST API client using `package:http`.
+///
+/// Features:
+/// - No localhost fallback in production builds.
+/// - Automatic exponential-backoff retries for safe GET requests to handle
+///   cloud free-tier cold starts (Render 502/503/504 or 30–60s wake-up delays).
+/// - Clear, honest error messages without ever returning fabricated data.
+class ApiClient {
+  ApiClient({
+    required FlutterSecureStorage secureStorage,
+    http.Client? httpClient,
+    String? baseUrl,
+  })  : _storage = secureStorage,
+        _client = httpClient ?? http.Client(),
+        _baseUrl = (baseUrl ?? AppConstants.defaultApiBaseUrl)
+            .replaceAll(RegExp(r'/+$'), '');
+
+  final FlutterSecureStorage _storage;
+  final http.Client _client;
+  String _baseUrl;
+
+  /// Generous timeout accommodates Render free-tier cold starts (~30–60s).
+  static const Duration _requestTimeout = Duration(seconds: 65);
+  static const int _maxColdStartRetries = 2;
+
+  String get currentBaseUrl => _baseUrl;
+
+  Future<void> setBaseUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) {
+      await _storage.delete(key: AppConstants.keyApiBaseUrl);
+      _baseUrl = AppConstants.defaultApiBaseUrl;
+      return;
+    }
+    final parsed = Uri.tryParse(cleaned);
+    if (parsed == null || !parsed.hasScheme || !parsed.hasAuthority) {
+      throw ApiException(
+        message: 'Enter a valid server URL starting with https:// (e.g. https://spendwise-ai-backend.onrender.com/api/v1).',
+      );
+    }
+    if (AppConstants.isProduction && parsed.scheme != 'https') {
+      throw ApiException(
+        message: 'Production builds require a secure HTTPS backend URL.',
+      );
+    }
+    await _storage.write(key: AppConstants.keyApiBaseUrl, value: cleaned);
+    _baseUrl = cleaned;
+  }
+
+  Future<String> _resolveBaseUrl() async {
+    final savedUrl = await _storage.read(key: AppConstants.keyApiBaseUrl);
+    if (savedUrl != null && savedUrl.trim().isNotEmpty) {
+      _baseUrl = savedUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    } else if (_baseUrl.isEmpty) {
+      _baseUrl = AppConstants.defaultApiBaseUrl;
+    }
+    if (_baseUrl.isEmpty) {
+      throw ApiException(
+        code: 'server_not_configured',
+        message:
+            'Cloud backend URL is not configured yet. Open "Backend Server URL" on Sign In and enter your deployed HTTPS Render URL (e.g. https://your-service.onrender.com/api/v1).',
+      );
+    }
+    return _baseUrl;
+  }
+
+  Future<Uri> _buildUri(String path, [Map<String, dynamic>? query]) async {
+    final base = await _resolveBaseUrl();
+    final cleanPath = path.startsWith('/') ? path : '/$path';
+    final uri = Uri.parse('$base$cleanPath');
+    if (query == null || query.isEmpty) return uri;
+    final params = <String, String>{};
+    query.forEach((k, v) {
+      if (v != null && v.toString().isNotEmpty) params[k] = v.toString();
+    });
+    return uri.replace(queryParameters: params);
+  }
+
+  Future<Map<String, String>> _headers({bool jsonBody = true}) async {
+    final headers = <String, String>{'Accept': 'application/json'};
+    if (jsonBody) headers['Content-Type'] = 'application/json';
+    final token = await _storage.read(key: AppConstants.keyAuthToken);
+    if (token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    return headers;
+  }
+
+  /// Pings `/health` to wake a sleeping cloud instance and verify live connectivity.
+  Future<Map<String, dynamic>> checkHealth() async {
+    final res = await get('/health');
+    if (res is Map<String, dynamic>) return res;
+    return {'status': 'ok'};
+  }
+
+  Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
+    final uri = await _buildUri(path, query);
+    return _exec(
+      () async => _client
+          .get(uri, headers: await _headers(jsonBody: false))
+          .timeout(_requestTimeout),
+      allowRetry: true,
+    );
+  }
+
+  Future<List<int>> getBytes(String path) async {
+    final uri = await _buildUri(path);
+    for (var attempt = 0; attempt <= _maxColdStartRetries; attempt++) {
+      try {
+        final res = await _client
+            .get(uri, headers: await _headers(jsonBody: false))
+            .timeout(_requestTimeout);
+        if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+        if (_isColdStartStatus(res.statusCode) && attempt < _maxColdStartRetries) {
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+          continue;
+        }
+        throw _errorFromResponse(res);
+      } on TimeoutException {
+        if (attempt < _maxColdStartRetries) {
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+          continue;
+        }
+        throw ApiException(
+          code: 'timeout',
+          message: 'Cloud server took too long to respond (it may still be waking up). Please retry in a few seconds.',
+        );
+      } on SocketException {
+        throw _connectionError();
+      } on http.ClientException {
+        throw _connectionError();
+      }
+    }
+    throw _connectionError();
+  }
+
+  Future<dynamic> post(String path, {dynamic data}) async {
+    final uri = await _buildUri(path);
+    final body = data == null ? null : jsonEncode(data);
+    return _exec(
+      () async => _client
+          .post(uri, headers: await _headers(), body: body)
+          .timeout(_requestTimeout),
+      allowRetry: false,
+    );
+  }
+
+  Future<dynamic> put(String path, {dynamic data}) async {
+    final uri = await _buildUri(path);
+    final body = data == null ? null : jsonEncode(data);
+    return _exec(
+      () async => _client
+          .put(uri, headers: await _headers(), body: body)
+          .timeout(_requestTimeout),
+      allowRetry: true,
+    );
+  }
+
+  Future<dynamic> patch(String path, {dynamic data}) async {
+    final uri = await _buildUri(path);
+    final body = data == null ? null : jsonEncode(data);
+    return _exec(
+      () async => _client
+          .patch(uri, headers: await _headers(), body: body)
+          .timeout(_requestTimeout),
+      allowRetry: false,
+    );
+  }
+
+  Future<dynamic> delete(String path) async {
+    final uri = await _buildUri(path);
+    return _exec(
+      () async => _client
+          .delete(uri, headers: await _headers(jsonBody: false))
+          .timeout(_requestTimeout),
+      allowRetry: false,
+    );
+  }
+
+  Future<dynamic> uploadStatement({
+    required String accountId,
+    required String filePath,
+    required String fileName,
+    String? bankFormat,
+    String? password,
+    Map<String, String>? columnMapping,
+  }) async {
+    final uri = await _buildUri('/statements/parse');
+    try {
+      final req = http.MultipartRequest('POST', uri);
+      final headers = await _headers(jsonBody: false);
+      req.headers.addAll(headers);
+      req.fields['account_id'] = accountId;
+      if (bankFormat != null && bankFormat.isNotEmpty) req.fields['bank_format'] = bankFormat;
+      if (password != null && password.isNotEmpty) req.fields['password'] = password;
+      if (columnMapping != null && columnMapping.isNotEmpty) {
+        req.fields['column_mapping_json'] = jsonEncode(columnMapping);
+      }
+      req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: fileName));
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 90));
+      final res = await http.Response.fromStream(streamed);
+      return _decodeResponse(res);
+    } on TimeoutException {
+      throw ApiException(
+        code: 'timeout',
+        message: 'Statement processing timed out. If the server is waking up, retry in a moment.',
+      );
+    } on SocketException {
+      throw _connectionError();
+    } on http.ClientException {
+      throw _connectionError();
+    }
+  }
+
+  bool _isColdStartStatus(int code) => code == 502 || code == 503 || code == 504;
+
+  ApiException _connectionError() {
+    if (AppConstants.isLocalhostUrl(_baseUrl)) {
+      return ApiException(
+        code: 'localhost_unreachable',
+        message:
+            'Cannot reach $_baseUrl from this device. On a physical phone without USB debugging, use your deployed HTTPS cloud backend URL instead of localhost.',
+      );
+    }
+    return ApiException(
+      code: 'network_error',
+      message:
+          'Unable to reach SpendWise cloud server at $_baseUrl. Check mobile data or Wi-Fi and retry (sleeping cloud servers can take 30–60s to wake up).',
+    );
+  }
+
+  Future<dynamic> _exec(
+    Future<http.Response> Function() fn, {
+    required bool allowRetry,
+  }) async {
+    final maxRetries = allowRetry ? _maxColdStartRetries : 0;
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        final res = await fn();
+        if (_isColdStartStatus(res.statusCode) && attempt < maxRetries) {
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+          continue;
+        }
+        return _decodeResponse(res);
+      } on ApiException {
+        rethrow;
+      } on TimeoutException {
+        if (attempt < maxRetries) {
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+          continue;
+        }
+        throw ApiException(
+          code: 'timeout',
+          message:
+              'Request timed out. The cloud server may be waking up from sleep — please wait a few seconds and retry.',
+        );
+      } on SocketException {
+        if (attempt < maxRetries) {
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+          continue;
+        }
+        throw _connectionError();
+      } on http.ClientException {
+        if (attempt < maxRetries) {
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+          continue;
+        }
+        throw _connectionError();
+      } on FormatException {
+        throw ApiException(message: 'Received an unexpected response format from server.');
+      }
+    }
+    throw _connectionError();
+  }
+
+  dynamic _decodeResponse(http.Response res) {
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      if (res.body.isEmpty) return null;
+      return jsonDecode(res.body);
+    }
+    throw _errorFromResponse(res);
+  }
+
+  ApiException _errorFromResponse(http.Response res) {
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) {
+        final err = decoded['error'];
+        if (err is Map<String, dynamic> && err['message'] != null) {
+          return ApiException(
+            message: err['message'].toString(),
+            statusCode: res.statusCode,
+            code: err['code']?.toString(),
+          );
+        }
+        if (decoded['detail'] != null) {
+          return ApiException(message: decoded['detail'].toString(), statusCode: res.statusCode);
+        }
+      }
+    } catch (_) {}
+    if (res.statusCode == 401) {
+      return ApiException(
+        message: 'Session expired or invalid credentials. Please sign in again.',
+        statusCode: 401,
+      );
+    }
+    if (res.statusCode == 403) {
+      return ApiException(
+        message: 'You do not have permission to perform this action.',
+        statusCode: 403,
+      );
+    }
+    if (_isColdStartStatus(res.statusCode)) {
+      return ApiException(
+        message: 'SpendWise cloud server is starting up. Please retry in a few seconds.',
+        statusCode: res.statusCode,
+        code: 'cold_start',
+      );
+    }
+    return ApiException(
+      message: 'Server returned error (${res.statusCode}).',
+      statusCode: res.statusCode,
+    );
+  }
+}

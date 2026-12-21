@@ -1,0 +1,44 @@
+# Render Blueprint for SpendWise AI Backend
+# Docs: https://render.com/docs/blueprint-spec
+# NOTE: Set `sync: false` secrets strictly in the Render Dashboard Environment tab.
+# NEVER commit real API keys or Firebase service account credentials to GitHub.
+
+services:
+  - type: web
+    name: spendwise-ai-backend
+    runtime: python
+    region: singapore # Closest free-tier Render region to India (lowest latency)
+    plan: free # Zero-cost tier; spins down after ~15 min idle (30-60s cold start)
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: APP_NAME
+        value: SpendWise AI
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: STORAGE_BACKEND
+        value: firestore
+      - key: ALLOW_DEV_AUTH
+        value: "false"
+      - key: FIREBASE_PROJECT_ID
+        value: spendwise-ai-fin2026
+      # Set these secret values manually in Render Dashboard -> Environment:
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"

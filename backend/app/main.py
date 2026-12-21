@@ -1,0 +1,99 @@
+"""SpendWise AI FastAPI Application Entrypoint."""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.v1 import data_routes, planning_routes, system_routes
+from app.config.settings import get_settings
+from app.security.rate_limit import RateLimitMiddleware
+
+settings = get_settings()
+
+logging.basicConfig(
+    level=getattr(logging, settings.log_level.upper(), logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+)
+
+app = FastAPI(
+    title=f"{settings.app_name} API",
+    description=(
+        "Smart loan & investment planning REST API with exact integer-paise ledger, "
+        "statement extraction, ML categorisation/forecasting, constraint-based optimisation, "
+        "stress testing, ReportLab PDF generation, and Gemini AI explanations."
+    ),
+    version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+# Security & middleware
+_cors_origins = settings.cors_origin_list
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=("*" not in _cors_origins),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.add_middleware(RateLimitMiddleware, requests_per_minute=settings.rate_limit_per_minute)
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_request: Request, exc: HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": f"http_{exc.status_code}",
+                "message": str(exc.detail),
+            }
+        },
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "error": {
+                "code": "validation_error",
+                "message": "Request validation failed.",
+                "details": exc.errors(),
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, exc: Exception):
+    logging.getLogger(__name__).exception("Unhandled server exception: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "error": {
+                "code": "internal_server_error",
+                "message": "An unexpected error occurred. Please retry or contact support.",
+            }
+        },
+    )
+
+
+# Root health endpoint
+@app.get("/health", tags=["System"])
+async def root_health():
+    return {"status": "ok", "app": settings.app_name, "version": "1.0.0"}
+
+
+# Versioned API v1 routers
+api_prefix = settings.api_v1_prefix
+app.include_router(system_routes.router, prefix=api_prefix)
+app.include_router(data_routes.router, prefix=api_prefix)
+app.include_router(planning_routes.router, prefix=api_prefix)

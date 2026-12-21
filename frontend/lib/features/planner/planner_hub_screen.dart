@@ -1,0 +1,796 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
+import '../../core/validators/validators.dart';
+import '../../providers/app_providers.dart';
+import '../../shared/widgets/common_widgets.dart';
+import '../analytics/analytics_screens.dart';
+
+class PlannerHubScreen extends StatelessWidget {
+  const PlannerHubScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [
+      (Icons.tune_rounded, 'Strategy Optimiser (A–F)', 'Compare Max Down Payment, Loan+FD, Loan+SIP, Loan+SWP, Balanced & Prepayment', AppColors.primary, const OptimisationScreen()),
+      (Icons.calculate_rounded, 'Smart Loan Planner', 'EMI, amortisation schedule, prepayment savings & affordability analysis', AppColors.info, const LoanPlannerScreen()),
+      (Icons.trending_up_rounded, 'Investment Calculators', 'FD, RD, SIP, SWP (with depletion) & Lump Sum multi-scenario calculators', AppColors.accent, const InvestmentCalculatorsScreen()),
+      (Icons.flag_rounded, 'Goals & Emergency Fund', 'Inflation-adjusted goals & protected emergency runway calculator', AppColors.income, const GoalsScreen()),
+      (Icons.thunderstorm_outlined, 'Financial Stress Testing', 'Simulate job loss, salary cuts, medical shocks, rate hikes & market drops', AppColors.warning, const StressTestingScreen()),
+      (Icons.auto_graph_rounded, 'Expense Forecasting', 'Chronological Moving Average, Linear & Random Forest forecasts', AppColors.secondary, const ExpenseForecastScreen()),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Financial Planner')),
+      body: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (_, i) {
+          final (icon, title, sub, color, screen) = items[i];
+          return Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              leading: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, color: color),
+              ),
+              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(sub, style: const TextStyle(fontSize: 12.5, color: AppColors.mutedLight)),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => screen)),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class LoanPlannerScreen extends StatefulWidget {
+  const LoanPlannerScreen({super.key});
+
+  @override
+  State<LoanPlannerScreen> createState() => _LoanPlannerScreenState();
+}
+
+class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _costCtrl = TextEditingController(text: '1000000');
+  final _dpCtrl = TextEditingController(text: '200000');
+  final _rateCtrl = TextEditingController(text: '9.2');
+  final _tenureCtrl = TextEditingController(text: '60');
+  final _prepayCtrl = TextEditingController(text: '0');
+  Map<String, dynamic>? _loanRes;
+  Map<String, dynamic>? _affRes;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _costCtrl.dispose();
+    _dpCtrl.dispose();
+    _rateCtrl.dispose();
+    _tenureCtrl.dispose();
+    _prepayCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _calculate() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final api = context.read<AuthController>().api;
+      final res = await api.post('/loans/calculate', data: {
+        'purchase_amount': double.parse(_costCtrl.text.trim()),
+        'down_payment': double.parse(_dpCtrl.text.trim()),
+        'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
+        'tenure_months': int.parse(_tenureCtrl.text.trim()),
+        'monthly_prepayment': double.tryParse(_prepayCtrl.text.trim()) ?? 0,
+      }) as Map<String, dynamic>;
+      final aff = await api.post('/loans/affordability', data: {
+        'proposed_emi': res['monthly_emi'],
+        'proposed_principal': res['loan_principal'],
+        'down_payment': res['down_payment'],
+      }) as Map<String, dynamic>;
+      if (mounted) {
+        setState(() {
+          _loanRes = res;
+          _affRes = aff;
+          _busy = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sched = List<Map<String, dynamic>>.from(
+      ((_loanRes?['schedule'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('Smart Loan Planner')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Form(
+            key: _formKey,
+            child: Column(
+              children: [
+                TextFormField(controller: _costCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Purchase Cost (INR)', prefixText: '₹ '), validator: AppValidators.positiveAmount),
+                const SizedBox(height: 10),
+                TextFormField(controller: _dpCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Down Payment (INR)', prefixText: '₹ '), validator: AppValidators.nonNegativeAmount),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(child: TextFormField(controller: _rateCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Interest Rate (%)'), validator: AppValidators.interestRate)),
+                    const SizedBox(width: 10),
+                    Expanded(child: TextFormField(controller: _tenureCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Tenure (months)'), validator: AppValidators.tenureMonths)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextFormField(controller: _prepayCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Extra Monthly Prepayment (optional)', prefixText: '₹ ')),
+                const SizedBox(height: 14),
+                FilledButton(onPressed: _busy ? null : _calculate, child: Text(_busy ? 'Calculating...' : 'Calculate EMI & Affordability')),
+              ],
+            ),
+          ),
+          if (_error != null) ...[const SizedBox(height: 10), Text(_error!, style: const TextStyle(color: AppColors.expense))],
+          if (_loanRes != null) ...[
+            const SizedBox(height: 16),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1.6,
+              children: [
+                MetricCard(title: 'Monthly EMI', value: AppFormatters.inr(_loanRes!['monthly_emi'] as num?, decimals: false), color: AppColors.primary),
+                MetricCard(title: 'Total Interest', value: AppFormatters.compactInr(_loanRes!['total_interest'] as num?), color: AppColors.expense),
+                MetricCard(title: 'Total Repayment', value: AppFormatters.compactInr(_loanRes!['total_repayment'] as num?), color: AppColors.secondary),
+                MetricCard(title: 'Actual Tenure', value: '${_loanRes!['actual_tenure_months']} mo', color: AppColors.info),
+              ],
+            ),
+            if ((_loanRes!['prepayment_benefits']?['applied'] == true)) ...[
+              const SizedBox(height: 10),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.savings_outlined, color: AppColors.income),
+                  title: Text('Prepayment saves ${AppFormatters.inr(_loanRes!['prepayment_benefits']['interest_saved'] as num?, decimals: false)}'),
+                  subtitle: Text('Loan finishes ${_loanRes!['prepayment_benefits']['months_saved']} month(s) earlier'),
+                ),
+              ),
+            ],
+            if (_affRes != null) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Affordability: ${_affRes!['label']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      const SizedBox(height: 6),
+                      ...(_affRes!['reasons'] as List? ?? []).map((r) => Text('• $r', style: const TextStyle(fontSize: 12.5))),
+                      const SizedBox(height: 6),
+                      const Text('Note: Planning indicator only — not guaranteed loan approval.', style: TextStyle(fontSize: 11, color: AppColors.mutedLight)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            if (sched.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              SectionHeader(title: 'Amortisation Schedule (First 12 Months)'),
+              ...sched.take(12).map((row) => Card(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    child: ListTile(
+                      dense: true,
+                      title: Text('Month ${row['month']}  •  EMI ${AppFormatters.inr(row['emi_paid'] as num?, decimals: false)}'),
+                      subtitle: Text('Principal: ${AppFormatters.compactInr(row['principal_component'] as num?)} | Interest: ${AppFormatters.compactInr(row['interest_component'] as num?)}'),
+                      trailing: Text('Bal: ${AppFormatters.compactInr(row['closing_balance'] as num?)}'),
+                    ),
+                  )),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class InvestmentCalculatorsScreen extends StatefulWidget {
+  const InvestmentCalculatorsScreen({super.key});
+
+  @override
+  State<InvestmentCalculatorsScreen> createState() => _InvestmentCalculatorsScreenState();
+}
+
+class _InvestmentCalculatorsScreenState extends State<InvestmentCalculatorsScreen> {
+  String _mode = 'sip';
+  final _amtCtrl = TextEditingController(text: '10000');
+  final _wdCtrl = TextEditingController(text: '15000');
+  final _rateCtrl = TextEditingController(text: '11');
+  final _tenureCtrl = TextEditingController(text: '60');
+  Map<String, dynamic>? _result;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _amtCtrl.dispose();
+    _wdCtrl.dispose();
+    _rateCtrl.dispose();
+    _tenureCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _calc() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _result = null;
+    });
+    try {
+      final api = context.read<AuthController>().api;
+      final amt = double.parse(_amtCtrl.text.trim());
+      final rate = double.parse(_rateCtrl.text.trim());
+      final tenure = int.parse(_tenureCtrl.text.trim());
+      dynamic res;
+      switch (_mode) {
+        case 'fd':
+          res = await api.post('/investments/fd', data: {'principal': amt, 'annual_interest_rate': rate, 'tenure_months': tenure});
+        case 'rd':
+          res = await api.post('/investments/rd', data: {'monthly_deposit': amt, 'annual_interest_rate': rate, 'tenure_months': tenure});
+        case 'sip':
+          res = await api.post('/investments/sip', data: {'monthly_investment': amt, 'expected_annual_return': rate, 'tenure_months': tenure});
+        case 'swp':
+          res = await api.post('/investments/swp', data: {'initial_corpus': amt, 'monthly_withdrawal': double.parse(_wdCtrl.text.trim()), 'expected_annual_return': rate, 'tenure_months': tenure});
+        case 'lumpsum':
+          res = await api.post('/investments/lumpsum', data: {'principal': amt, 'tenure_years': tenure / 12.0});
+      }
+      if (mounted) {
+        setState(() {
+          _result = Map<String, dynamic>.from(res as Map);
+          _busy = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = {
+      'fd': 'Principal',
+      'rd': 'Monthly Deposit',
+      'sip': 'Monthly SIP',
+      'swp': 'Initial Corpus',
+      'lumpsum': 'Lump Sum',
+    };
+    return Scaffold(
+      appBar: AppBar(title: const Text('Investment Calculators')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'fd', label: Text('FD')),
+                ButtonSegment(value: 'rd', label: Text('RD')),
+                ButtonSegment(value: 'sip', label: Text('SIP')),
+                ButtonSegment(value: 'swp', label: Text('SWP')),
+                ButtonSegment(value: 'lumpsum', label: Text('Lump Sum')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (s) => setState(() {
+                _mode = s.first;
+                _result = null;
+              }),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(controller: _amtCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: '${labels[_mode]} (INR)', prefixText: '₹ ')),
+          const SizedBox(height: 10),
+          if (_mode == 'swp') ...[
+            TextField(controller: _wdCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Monthly Withdrawal (INR)', prefixText: '₹ ')),
+            const SizedBox(height: 10),
+          ],
+          if (_mode != 'lumpsum') ...[
+            TextField(controller: _rateCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: const InputDecoration(labelText: 'Expected Annual Rate / Return (%)')),
+            const SizedBox(height: 10),
+          ],
+          TextField(controller: _tenureCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Tenure (months)')),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: _busy ? null : _calc, child: Text(_busy ? 'Calculating...' : 'Calculate Projection')),
+          if (_error != null) ...[const SizedBox(height: 10), Text(_error!, style: const TextStyle(color: AppColors.expense))],
+          if (_result != null) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _result!.entries
+                      .where((e) => e.value is num || e.value is String || e.value is bool)
+                      .map((e) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: Text(e.key.replaceAll('_', ' '), style: const TextStyle(color: AppColors.mutedLight, fontSize: 13))),
+                                Expanded(
+                                  child: Text(
+                                    e.value is num && !e.key.contains('pct') && !e.key.contains('month') && !e.key.contains('rate')
+                                        ? AppFormatters.inr(e.value as num)
+                                        : e.value.toString(),
+                                    textAlign: TextAlign.end,
+                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ),
+            if (_result!['scenarios'] is Map) ...[
+              const SizedBox(height: 10),
+              ...(_result!['scenarios'] as Map).entries.map((entry) {
+                final sc = Map<String, dynamic>.from(entry.value as Map);
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    title: Text('${entry.key.toString().toUpperCase()} (${sc['annual_return_pct']}%)'),
+                    subtitle: Text('Real value (inflation-adjusted): ${AppFormatters.inr(sc['inflation_adjusted_value'] as num?, decimals: false)}'),
+                    trailing: Text(AppFormatters.compactInr(sc['projected_value'] as num?), style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary)),
+                  ),
+                );
+              }),
+            ],
+            const SizedBox(height: 10),
+            const DisclaimerChip(text: 'Investment returns are projections based on user inputs — not guaranteed outcomes.'),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class GoalsScreen extends StatefulWidget {
+  const GoalsScreen({super.key});
+
+  @override
+  State<GoalsScreen> createState() => _GoalsScreenState();
+}
+
+class _GoalsScreenState extends State<GoalsScreen> {
+  List<Map<String, dynamic>> _goals = [];
+  Map<String, dynamic>? _ef;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final api = context.read<AuthController>().api;
+      final res = await Future.wait([api.get('/goals'), api.get('/goals/emergency-fund')]);
+      if (mounted) {
+        setState(() {
+          _goals = List<Map<String, dynamic>>.from((res[0] as List).map((e) => Map<String, dynamic>.from(e as Map)));
+          _ef = Map<String, dynamic>.from(res[1] as Map);
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _addGoal() async {
+    final nameCtrl = TextEditingController();
+    final targetCtrl = TextEditingController();
+    final savedCtrl = TextEditingController(text: '0');
+    final dateCtrl = TextEditingController(text: '${DateTime.now().year + 3}-01-01');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Financial Goal'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Goal Name')),
+              const SizedBox(height: 8),
+              TextField(controller: targetCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Target Amount (INR)')),
+              const SizedBox(height: 8),
+              TextField(controller: savedCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Existing Savings (INR)')),
+              const SizedBox(height: 8),
+              TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'Target Date (YYYY-MM-DD)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(84, 40)), onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await context.read<AuthController>().api.post('/goals', data: {
+        'name': nameCtrl.text.trim(),
+        'target_amount': double.tryParse(targetCtrl.text.trim()) ?? 100000,
+        'existing_savings': double.tryParse(savedCtrl.text.trim()) ?? 0,
+        'target_date': dateCtrl.text.trim(),
+      });
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Goals & Emergency Fund')),
+      floatingActionButton: FloatingActionButton.extended(onPressed: _addGoal, icon: const Icon(Icons.add), label: const Text('Add Goal')),
+      body: _loading
+          ? const LoadingSkeletonList()
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (_ef != null)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.shield_rounded, color: AppColors.primary),
+                              SizedBox(width: 8),
+                              Text('Emergency Fund Target', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text('Target (${_ef!['selected_coverage_months']} mo): ${AppFormatters.inr(_ef!['emergency_fund_target'] as num?, decimals: false)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text('Current liquid savings: ${AppFormatters.inr(_ef!['current_liquid_savings'] as num?, decimals: false)} (${_ef!['months_covered'] ?? '—'} mo covered)'),
+                          if (((_ef!['shortfall'] as num?) ?? 0) > 0)
+                            Text('Shortfall: ${AppFormatters.inr(_ef!['shortfall'] as num?, decimals: false)}', style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                SectionHeader(title: 'Financial Goals'),
+                if (_goals.isEmpty)
+                  const EmptyStateView(icon: Icons.flag_outlined, title: 'No Goals Yet', message: 'Create savings goals for car, home, education, travel, or retirement.')
+                else
+                  ..._goals.map((g) {
+                    final pct = (((g['completion_percentage'] as num?) ?? 0) / 100.0).clamp(0.0, 1.0);
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(g['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                Text('${g['completion_percentage']}%', style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary)),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            LinearProgressIndicator(value: pct, minHeight: 7, borderRadius: BorderRadius.circular(8)),
+                            const SizedBox(height: 6),
+                            Text('Inflation-adj target: ${AppFormatters.compactInr(g['inflation_adjusted_target'] as num?)} • Save ${AppFormatters.compactInr(g['required_monthly_savings'] as num?)}/mo', style: const TextStyle(fontSize: 12.5)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+              ],
+            ),
+    );
+  }
+}
+
+class OptimisationScreen extends StatefulWidget {
+  const OptimisationScreen({super.key});
+
+  @override
+  State<OptimisationScreen> createState() => _OptimisationScreenState();
+}
+
+class _OptimisationScreenState extends State<OptimisationScreen> {
+  final _nameCtrl = TextEditingController(text: 'Planned Purchase');
+  final _costCtrl = TextEditingController(text: '1000000');
+  final _rateCtrl = TextEditingController(text: '9.2');
+  final _tenureCtrl = TextEditingController(text: '60');
+  final _fdCtrl = TextEditingController(text: '7.0');
+  final _sipCtrl = TextEditingController(text: '11.0');
+  String _pref = 'balanced';
+  Map<String, dynamic>? _res;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _costCtrl.dispose();
+    _rateCtrl.dispose();
+    _tenureCtrl.dispose();
+    _fdCtrl.dispose();
+    _sipCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await context.read<AuthController>().api.post('/optimisation', data: {
+        'purchase_name': _nameCtrl.text.trim(),
+        'purchase_cost': double.parse(_costCtrl.text.trim()),
+        'loan_annual_interest_rate': double.parse(_rateCtrl.text.trim()),
+        'loan_tenure_months': int.parse(_tenureCtrl.text.trim()),
+        'fd_annual_rate': double.parse(_fdCtrl.text.trim()),
+        'sip_expected_return': double.parse(_sipCtrl.text.trim()),
+        'preference': _pref,
+      });
+      if (mounted) {
+        setState(() {
+          _res = Map<String, dynamic>.from(res as Map);
+          _busy = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strats = List<Map<String, dynamic>>.from(
+      ((_res?['strategies'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('Strategy Optimiser (A–F)')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const DisclaimerChip(
+            text: 'Evaluates Strategies A–F against your actual liquid funds, income, expenses, and emergency reserve using identical capital and horizon.',
+          ),
+          const SizedBox(height: 12),
+          TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Purchase Goal')),
+          const SizedBox(height: 10),
+          TextField(controller: _costCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Purchase Cost (INR)', prefixText: '₹ ')),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: TextField(controller: _rateCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Loan Rate (%)'))),
+              const SizedBox(width: 10),
+              Expanded(child: TextField(controller: _tenureCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Tenure (mo)'))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: TextField(controller: _fdCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'FD Rate (%)'))),
+              const SizedBox(width: 10),
+              Expanded(child: TextField(controller: _sipCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'SIP Return (%)'))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue: _pref,
+            decoration: const InputDecoration(labelText: 'Optimisation Priority'),
+            items: const [
+              DropdownMenuItem(value: 'balanced', child: Text('Balanced Outcome')),
+              DropdownMenuItem(value: 'lowest_borrowing_cost', child: Text('Lowest Borrowing Cost')),
+              DropdownMenuItem(value: 'lowest_monthly_emi', child: Text('Lowest Monthly EMI')),
+              DropdownMenuItem(value: 'maximum_liquidity', child: Text('Maximum Liquidity')),
+              DropdownMenuItem(value: 'highest_net_worth', child: Text('Higher Projected Net Worth')),
+              DropdownMenuItem(value: 'lower_risk', child: Text('Lower Financial Risk')),
+            ],
+            onChanged: (v) => setState(() => _pref = v!),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(onPressed: _busy ? null : _run, child: Text(_busy ? 'Optimising...' : 'Compare Financial Strategies')),
+          if (_error != null) ...[const SizedBox(height: 10), Text(_error!, style: const TextStyle(color: AppColors.expense))],
+          if (_res != null) ...[
+            const SizedBox(height: 16),
+            Text('${_res!['feasible_strategy_count']} / ${_res!['total_strategies_evaluated']} strategies satisfy all constraints', style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            ...strats.map((s) {
+              final feasible = s['feasible'] == true;
+              final loan = Map<String, dynamic>.from(s['loan'] as Map);
+              final alloc = Map<String, dynamic>.from(s['allocation'] as Map);
+              final out = Map<String, dynamic>.from(s['outcome_at_horizon'] as Map);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: Text(s['strategy_name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
+                          StatusPill(label: feasible ? 'Feasible' : 'Flagged', color: feasible ? AppColors.income : AppColors.expense),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(s['description'].toString(), style: const TextStyle(fontSize: 12.5, color: AppColors.mutedLight)),
+                      const Divider(height: 18),
+                      Text('Down Payment: ${AppFormatters.compactInr(alloc['down_payment'] as num?)} | Emergency: ${AppFormatters.compactInr(alloc['emergency_reserve'] as num?)} | FD: ${AppFormatters.compactInr(alloc['fd_allocation'] as num?)}', style: const TextStyle(fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Text('EMI: ${AppFormatters.inr(loan['monthly_emi'] as num?, decimals: false)}/mo | Total Interest: ${AppFormatters.compactInr(loan['total_interest_full_tenure'] as num?)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      Text('Projected Net Worth @ horizon: ${AppFormatters.compactInr(out['projected_net_worth'] as num?)}', style: const TextStyle(fontSize: 12.5, color: AppColors.primary, fontWeight: FontWeight.w700)),
+                      if (!feasible) ...[
+                        const SizedBox(height: 6),
+                        Text(s['explanation'].toString(), style: const TextStyle(fontSize: 11.5, color: AppColors.expense)),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class StressTestingScreen extends StatefulWidget {
+  const StressTestingScreen({super.key});
+
+  @override
+  State<StressTestingScreen> createState() => _StressTestingScreenState();
+}
+
+class _StressTestingScreenState extends State<StressTestingScreen> {
+  double _salaryCut = 20;
+  double _jobLossMonths = 0;
+  double _expJump = 15;
+  double _medical = 50000;
+  double _rateHike = 1.5;
+  double _marketLoss = 20;
+  Map<String, dynamic>? _res;
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _run() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await context.read<AuthController>().api.post('/stress-test', data: {
+        'name': 'Custom Stress Test',
+        'duration_months': 12,
+        'salary_reduction_percent': _salaryCut,
+        'job_loss_months': _jobLossMonths.round(),
+        'expense_increase_percent': _expJump,
+        'medical_emergency_amount': _medical,
+        'floating_rate_increase_pct': _rateHike,
+        'market_loss_percent': _marketLoss,
+      });
+      if (mounted) {
+        setState(() {
+          _res = Map<String, dynamic>.from(res as Map);
+          _busy = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Financial Stress Testing')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _slider('Salary Reduction', _salaryCut, 0, 100, '${_salaryCut.round()}%', (v) => setState(() => _salaryCut = v)),
+          _slider('Job Loss Duration', _jobLossMonths, 0, 12, '${_jobLossMonths.round()} mo', (v) => setState(() => _jobLossMonths = v)),
+          _slider('Expense Increase', _expJump, 0, 100, '${_expJump.round()}%', (v) => setState(() => _expJump = v)),
+          _slider('Medical Emergency', _medical, 0, 500000, AppFormatters.compactInr(_medical), (v) => setState(() => _medical = v)),
+          _slider('Market Loss', _marketLoss, 0, 60, '${_marketLoss.round()}%', (v) => setState(() => _marketLoss = v)),
+          _slider('Floating Loan Rate Hike', _rateHike, 0, 6, '+${_rateHike.toStringAsFixed(1)}%', (v) => setState(() => _rateHike = v)),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: _busy ? null : _run, child: Text(_busy ? 'Simulating...' : 'Run 12-Month Stress Simulation')),
+          if (_error != null) ...[const SizedBox(height: 10), Text(_error!, style: const TextStyle(color: AppColors.expense))],
+          if (_res != null) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(_res!['risk_status'].toString(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                        StatusPill(
+                          label: _res!['sustainable'] == true ? 'Survived' : 'Depleted',
+                          color: _res!['sustainable'] == true ? AppColors.income : AppColors.expense,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text('Financial Survival Duration: ${_res!['financial_survival_months']} / ${_res!['duration_months']} months'),
+                    Text('Worst Monthly Surplus: ${AppFormatters.inr(_res!['worst_stressed_monthly_surplus'] as num?, decimals: false)}'),
+                    Text('Total Cash-Flow Shortage: ${AppFormatters.inr(_res!['total_cash_flow_shortage'] as num?, decimals: false)}'),
+                    Text('Ending Emergency Fund (Baseline): ${AppFormatters.compactInr(_res!['ending_emergency_fund_baseline'] as num?)}'),
+                    Text('Ending Emergency Fund (Stressed): ${AppFormatters.compactInr(_res!['ending_emergency_fund_stressed'] as num?)}'),
+                    Text('Revised Investment Corpus: ${AppFormatters.compactInr(_res!['revised_investment_corpus'] as num?)}'),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            DisclaimerChip(text: _res!['disclaimer'].toString()),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _slider(String label, double val, double min, double max, String display, ValueChanged<double> onChanged) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [Text(label, style: const TextStyle(fontWeight: FontWeight.w600)), Text(display, style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700))],
+        ),
+        Slider(value: val, min: min, max: max, onChanged: onChanged),
+      ],
+    );
+  }
+}

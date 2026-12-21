@@ -1,0 +1,168 @@
+{
+  "model_type": "FeatureUnion(word+char TF-IDF) + SGD_LogLoss",
+  "selected_classifier": "SGD_LogLoss",
+  "training_corpus_size": 488,
+  "deduplicated_from": 488,
+  "classes": [
+    "Business",
+    "Education",
+    "Electricity",
+    "Entertainment",
+    "Food",
+    "Freelancing",
+    "Healthcare",
+    "Insurance",
+    "Interest income",
+    "Rent",
+    "Rental income",
+    "Salary",
+    "Shopping",
+    "Subscriptions",
+    "Transport"
+  ],
+  "holdout_accuracy": 0.7869,
+  "holdout_weighted_f1": 0.7847,
+  "cv_5fold_mean_f1": 0.8281,
+  "cv_5fold_std_f1": 0.0288,
+  "model_comparison": [
+    {
+      "model": "SGD_LogLoss",
+      "holdout_accuracy": 0.7869,
+      "holdout_weighted_f1": 0.7847,
+      "cv_5fold_mean_f1": 0.8281,
+      "cv_5fold_std_f1": 0.0288
+    },
+    {
+      "model": "CalibratedLinearSVC",
+      "holdout_accuracy": 0.8033,
+      "holdout_weighted_f1": 0.8049,
+      "cv_5fold_mean_f1": 0.8267,
+      "cv_5fold_std_f1": 0.0316
+    },
+    {
+      "model": "LogisticRegression",
+      "holdout_accuracy": 0.7787,
+      "holdout_weighted_f1": 0.7774,
+      "cv_5fold_mean_f1": 0.8163,
+      "cv_5fold_std_f1": 0.0323
+    },
+    {
+      "model": "ComplementNB",
+      "holdout_accuracy": 0.8033,
+      "holdout_weighted_f1": 0.8063,
+      "cv_5fold_mean_f1": 0.7972,
+      "cv_5fold_std_f1": 0.0146
+    }
+  ],
+  "confidence_policy": {
+    "auto_confident_threshold": 0.55,
+    "review_threshold": 0.35,
+    "note": "Predictions below 0.35 fall back to regex rules or flag manual review."
+  },
+  "corpus_note": "Trained on deduplicated Indian banking narration templates strictly for ML categoriser training & evaluation; NOT real user financial data. Real-world accuracy depends on unseen merchant strings.",
+  "classification_report": {
+    "Business": {
+      "precision": 0.6666666666666666,
+      "recall": 0.75,
+      "f1-score": 0.7058823529411765,
+      "support": 8.0
+    },
+    "Education": {
+      "precision": 0.625,
+      "recall": 0.7142857142857143,
+      "f1-score": 0.6666666666666666,
+      "support": 7.0
+    },
+    "Electricity": {
+      "precision": 0.9,
+      "recall": 1.0,
+      "f1-score": 0.9473684210526315,
+      "support": 9.0
+    },
+    "Entertainment": {
+      "precision": 0.8,
+      "recall": 0.5714285714285714,
+      "f1-score": 0.6666666666666666,
+      "support": 7.0
+    },
+    "Food": {
+      "precision": 0.75,
+      "recall": 0.9,
+      "f1-score": 0.8181818181818182,
+      "support": 10.0
+    },
+    "Freelancing": {
+      "precision": 0.625,
+      "recall": 0.625,
+      "f1-score": 0.625,
+      "support": 8.0
+    },
+    "Healthcare": {
+      "precision": 0.7142857142857143,
+      "recall": 0.5555555555555556,
+      "f1-score": 0.625,
+      "support": 9.0
+    },
+    "Insurance": {
+      "precision": 0.8888888888888888,
+      "recall": 1.0,
+      "f1-score": 0.9411764705882353,
+      "support": 8.0
+    },
+    "Interest income": {
+      "precision": 1.0,
+      "recall": 0.8571428571428571,
+      "f1-score": 0.9230769230769231,
+      "support": 7.0
+    },
+    "Rent": {
+      "precision": 0.6666666666666666,
+      "recall": 0.5714285714285714,
+      "f1-score": 0.6153846153846154,
+      "support": 7.0
+    },
+    "Rental income": {
+      "precision": 0.5555555555555556,
+      "recall": 0.8333333333333334,
+      "f1-score": 0.6666666666666666,
+      "support": 6.0
+    },
+    "Salary": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 9.0
+    },
+    "Shopping": {
+      "precision": 0.7777777777777778,
+      "recall": 0.7,
+      "f1-score": 0.7368421052631579,
+      "support": 10.0
+    },
+    "Subscriptions": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 8.0
+    },
+    "Transport": {
+      "precision": 0.8571428571428571,
+      "recall": 0.6666666666666666,
+      "f1-score": 0.75,
+      "support": 9.0
+    },
+    "accuracy": 0.7868852459016393,
+    "macro avg": {
+      "precision": 0.7884656084656086,
+      "recall": 0.7829894179894179,
+      "f1-score": 0.7791941804325705,
+      "support": 122.0
+    },
+    "weighted avg": {
+      "precision": 0.7945908144678635,
+      "recall": 0.7868852459016393,
+      "f1-score": 0.7846769648747772,
+      "support": 122.0
+    }
+  }
+}

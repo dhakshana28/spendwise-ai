@@ -1,0 +1,88 @@
+rules_version = '2';
+
+// ===============================================================
+// SpendWise AI - Firebase Storage Security Rules (Prototype)
+// ===============================================================
+//
+// Access Model:
+// - Strictly owner-scoped under /users/{userId}/statements and /users/{userId}/reports.
+// - Default deny on all other paths. No unauthenticated or cross-user access.
+// - Firebase Admin SDK (used by the FastAPI backend) bypasses these rules.
+//
+// Size & Content-Type Limits:
+// - statements: max 15 MB; PDF, CSV, JPG/JPEG, PNG (verified by MIME type AND extension)
+// - reports:    max 10 MB; PDF only (verified by MIME type AND extension)
+//
+// ===============================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isSafeFileName(fileName) {
+      return fileName.size() >= 1 &&
+        fileName.size() <= 180 &&
+        !fileName.matches('.*(\\.\\.|/|\\\\).*');
+    }
+
+    function isValidStatementContentType() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'text/csv',
+        'application/csv',
+        'application/vnd.ms-excel',
+        'image/jpeg',
+        'image/png'
+      ];
+    }
+
+    function isValidStatementExtension(fileName) {
+      return fileName.matches('(?i).+\\.(pdf|csv|jpe?g|png)$');
+    }
+
+    function isValidReportContentType() {
+      return request.resource.contentType == 'application/pdf';
+    }
+
+    function isValidReportExtension(fileName) {
+      return fileName.matches('(?i).+\\.pdf$');
+    }
+
+    // Bank/card statements uploaded by the authenticated owner (max 15 MB)
+    match /users/{userId}/statements/{fileName} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+        isSafeFileName(fileName) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 15 * 1024 * 1024 &&
+        isValidStatementContentType() &&
+        isValidStatementExtension(fileName);
+      allow delete: if isOwner(userId);
+    }
+
+    // Financial reports (max 10 MB, PDF only)
+    // Note: backend Admin SDK bypasses rules when generating server-side reports.
+    match /users/{userId}/reports/{fileName} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) &&
+        isSafeFileName(fileName) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        isValidReportContentType() &&
+        isValidReportExtension(fileName);
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

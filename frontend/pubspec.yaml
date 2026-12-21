@@ -1,0 +1,41 @@
+name: spendwise_ai
+description: "SpendWise AI – Smart Loan and Investment Planning Assistant"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  provider: 6.1.5+1
+  http: 1.6.0
+  fl_chart: 0.69.2
+  intl: 0.20.2
+  flutter_secure_storage: 9.2.4
+  shared_preferences: 2.5.5
+  file_picker: 10.3.10
+  google_fonts: 6.3.3
+  path_provider: 2.1.5
+  share_plus: 12.0.2
+  uuid: 4.5.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: 0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "../logo_spendwise.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "../logo_spendwise.png"
+  adaptive_icon_foreground_inset: 16
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,631 @@
+"""Accounts, cash wallets, transfers, transactions, categories, statements, assets, liabilities & ML routes."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel, Field
+
+from app.config.settings import Settings, get_settings
+from app.document_processing.statement_parser import parse_statement_file
+from app.financial_engine.health import assess_financial_health
+from app.ml_engine.analytics_and_forecast import analyze_spending, forecast_expenses
+from app.ml_engine.categorizer import TransactionCategorizer, detect_possible_internal_transfers
+from app.repositories.store import BaseStore, get_store
+from app.schemas.accounts import (
+    AccountCreate,
+    AccountReconcileRequest,
+    AccountResponse,
+    AccountUpdate,
+    AssetCreate,
+    AssetResponse,
+    AssetUpdate,
+    CategoryCreate,
+    CategoryResponse,
+    LiabilityCreate,
+    LiabilityResponse,
+    LiabilityUpdate,
+    TransactionCreate,
+    TransactionResponse,
+    TransactionUpdate,
+    TransferCreate,
+    TransferResponse,
+)
+from app.schemas.common import MessageResponse, PaginatedResponse
+from app.security.auth import AuthenticatedUser, get_current_user
+from app.services import ledger_service
+from app.utils.ids import fingerprint_transaction, new_id
+from app.utils.money import paise_to_float, rupees_to_paise
+
+router = APIRouter()
+
+_categorizer_instance: TransactionCategorizer | None = None
+
+
+def get_categorizer() -> TransactionCategorizer:
+    global _categorizer_instance
+    if _categorizer_instance is None:
+        _categorizer_instance = TransactionCategorizer()
+    return _categorizer_instance
+
+
+# --- Bank Accounts ---
+@router.get("/accounts", response_model=list[AccountResponse], tags=["Accounts"])
+async def list_accounts(
+    include_archived: bool = False,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_accounts(store, user.uid, include_archived=include_archived)
+
+
+@router.post("/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED, tags=["Accounts"])
+async def create_account(
+    payload: AccountCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.create_account(store, user.uid, payload)
+
+
+@router.get("/accounts/{account_id}", response_model=AccountResponse, tags=["Accounts"])
+async def get_account(
+    account_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.get_account(store, user.uid, account_id)
+
+
+@router.patch("/accounts/{account_id}", response_model=AccountResponse, tags=["Accounts"])
+async def update_account(
+    account_id: str,
+    payload: AccountUpdate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.update_account(store, user.uid, account_id, payload)
+
+
+@router.delete("/accounts/{account_id}", response_model=AccountResponse, tags=["Accounts"])
+async def archive_account(
+    account_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.archive_account(store, user.uid, account_id)
+
+
+@router.post("/accounts/{account_id}/reconcile", response_model=AccountResponse, tags=["Accounts"])
+async def reconcile_account(
+    account_id: str,
+    payload: AccountReconcileRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.reconcile_account(store, user.uid, account_id, payload)
+
+
+@router.get("/accounts/{account_id}/ledger-check", tags=["Accounts"])
+async def check_account_ledger(
+    account_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.recalculate_account_balance(store, user.uid, account_id)
+
+
+# --- Cash Wallets ---
+@router.get("/wallets", response_model=list[AccountResponse], tags=["Wallets"])
+async def list_wallets(
+    include_archived: bool = False,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_accounts(store, user.uid, include_archived=include_archived, wallets_only=True)
+
+
+@router.post("/wallets", response_model=AccountResponse, status_code=status.HTTP_201_CREATED, tags=["Wallets"])
+async def create_wallet(
+    payload: AccountCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    wallet_payload = payload.model_copy(update={"account_type": "cash_wallet"})
+    return ledger_service.create_account(store, user.uid, wallet_payload)
+
+
+# --- Internal Transfers ---
+@router.get("/transfers", response_model=list[TransferResponse], tags=["Transfers"])
+async def list_transfers(
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_transfers(store, user.uid)
+
+
+@router.post("/transfers", response_model=TransferResponse, status_code=status.HTTP_201_CREATED, tags=["Transfers"])
+async def create_transfer(
+    payload: TransferCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.create_transfer(store, user.uid, payload)
+
+
+@router.delete("/transfers/{transfer_id}", response_model=MessageResponse, tags=["Transfers"])
+async def delete_transfer(
+    transfer_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    res = ledger_service.delete_transfer(store, user.uid, transfer_id)
+    return MessageResponse(message="Transfer reversed and deleted.", data=res)
+
+
+# --- Transactions ---
+@router.get("/transactions", response_model=PaginatedResponse[TransactionResponse], tags=["Transactions"])
+async def list_transactions(
+    account_id: str | None = None,
+    transaction_type: str | None = None,
+    category: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    search: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_transactions(
+        store,
+        user.uid,
+        account_id=account_id,
+        transaction_type=transaction_type,
+        category=category,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED, tags=["Transactions"])
+async def create_transaction(
+    payload: TransactionCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    cat_pred = get_categorizer().predict(payload.description, payload.transaction_type)
+    # Record correction feedback if user explicitly overrode prediction
+    if payload.category and cat_pred["category"] != payload.category:
+        fb_id = new_id("fb")
+        store.set_doc(
+            user.uid,
+            "category_feedback",
+            fb_id,
+            {
+                "id": fb_id,
+                "description": payload.description,
+                "predicted_category": cat_pred["category"],
+                "corrected_category": payload.category,
+                "transaction_type": payload.transaction_type,
+            },
+        )
+    return ledger_service.create_transaction(
+        store,
+        user.uid,
+        payload,
+        predicted_category=cat_pred["category"],
+        category_confidence=cat_pred["confidence"],
+        category_source=cat_pred["source"],
+    )
+
+
+@router.patch("/transactions/{txn_id}", response_model=TransactionResponse, tags=["Transactions"])
+async def update_transaction(
+    txn_id: str,
+    payload: TransactionUpdate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    updated = ledger_service.update_transaction(store, user.uid, txn_id, payload)
+    if payload.category and updated.get("predicted_category") and updated["predicted_category"] != payload.category:
+        fb_id = new_id("fb")
+        store.set_doc(
+            user.uid,
+            "category_feedback",
+            fb_id,
+            {
+                "id": fb_id,
+                "description": updated["description"],
+                "predicted_category": updated["predicted_category"],
+                "corrected_category": payload.category,
+            },
+        )
+    return updated
+
+
+@router.delete("/transactions/{txn_id}", response_model=MessageResponse, tags=["Transactions"])
+async def delete_transaction(
+    txn_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    res = ledger_service.delete_transaction(store, user.uid, txn_id)
+    return MessageResponse(message="Transaction deleted and account balance updated.", data=res)
+
+
+class CategorizePreviewRequest(BaseModel):
+    description: str = Field(min_length=1, max_length=300)
+    transaction_type: str = "expense"
+
+
+@router.post("/transactions/categorize", tags=["Transactions"])
+async def preview_category(
+    payload: CategorizePreviewRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    cat = get_categorizer()
+    return {**cat.predict(payload.description, payload.transaction_type), "model_metrics": cat.metrics}
+
+
+# --- Categories ---
+@router.get("/categories", response_model=list[CategoryResponse], tags=["Categories"])
+async def list_categories(
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_categories(store, user.uid)
+
+
+@router.post("/categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED, tags=["Categories"])
+async def create_category(
+    payload: CategoryCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.create_category(store, user.uid, payload)
+
+
+@router.delete("/categories/{category_id}", response_model=MessageResponse, tags=["Categories"])
+async def delete_category(
+    category_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    res = ledger_service.delete_category(store, user.uid, category_id)
+    return MessageResponse(message="Custom category deleted.", data=res)
+
+
+# --- Statement Upload & Review ---
+@router.post("/statements/parse", tags=["Statements"])
+async def parse_statement(
+    file: UploadFile = File(...),
+    account_id: str = Form(...),
+    bank_format: str | None = Form(default=None),
+    password: str | None = Form(default=None),
+    column_mapping_json: str | None = Form(default=None),
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+    settings: Settings = Depends(get_settings),
+):
+    # Ensure target account belongs to user
+    ledger_service.get_account(store, user.uid, account_id)
+
+    filename = file.filename or "statement"
+    ext = Path(filename).suffix.lower()
+    if ext not in settings.allowed_extensions_set:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(settings.allowed_extensions_set))}.",
+        )
+    content = await file.read()
+    if len(content) == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+    if len(content) > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds maximum allowed size of {settings.max_upload_size_mb} MB.",
+        )
+
+    mapping = None
+    if column_mapping_json:
+        try:
+            mapping = json.loads(column_mapping_json)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid column_mapping_json: {exc}") from exc
+
+    try:
+        parsed = parse_statement_file(
+            filename=filename,
+            content=content,
+            account_id=account_id,
+            bank_hint=bank_format,
+            password=password,
+            column_mapping=mapping,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    existing_txns = store.list_docs(user.uid, "transactions")
+    existing_fps = {
+        fingerprint_transaction(
+            t.get("account_id", ""),
+            t.get("transaction_date", ""),
+            int(t.get("amount_paise", 0)),
+            t.get("direction", "debit"),
+            t.get("description", ""),
+            t.get("reference") or "",
+        )
+        for t in existing_txns
+        if t.get("account_id") == account_id
+    }
+
+    cat = get_categorizer()
+    enriched: list[dict[str, Any]] = []
+    seen_in_file: set[str] = set()
+    dup_count = 0
+    for row in parsed.transactions:
+        fp = row["fingerprint"]
+        is_dup = fp in existing_fps or fp in seen_in_file
+        seen_in_file.add(fp)
+        if is_dup:
+            dup_count += 1
+        pred = cat.predict(row["description"], row["transaction_type"])
+        enriched.append({
+            **row,
+            "account_id": account_id,
+            "is_duplicate": is_dup,
+            "selected_for_import": not is_dup,
+            "suggested_category": pred["category"],
+            "category_confidence": pred["confidence"],
+            "category_source": pred["source"],
+            "needs_manual_review": pred.get("needs_review", False),
+            "is_essential": pred["is_essential"],
+        })
+
+    transfer_hints = detect_possible_internal_transfers(enriched, existing_txns)
+    import_id = new_id("imp")
+    import_doc = {
+        "id": import_id,
+        "account_id": account_id,
+        "filename": filename,
+        "bank_format": parsed.bank_format,
+        "is_scanned": parsed.is_scanned,
+        "ocr_engine": parsed.ocr_engine,
+        "page_count": parsed.page_count,
+        "extracted_count": len(enriched),
+        "duplicate_count": dup_count,
+        "opening_balance": parsed.opening_balance,
+        "closing_balance": parsed.closing_balance,
+        "reconciled": parsed.reconciled,
+        "requires_manual_mapping": parsed.requires_manual_mapping,
+        "detected_columns": parsed.detected_columns,
+        "warnings": parsed.warnings,
+        "transfer_hints": transfer_hints,
+        "status": "pending_review",
+    }
+    store.set_doc(user.uid, "statement_imports", import_id, import_doc)
+    return {**import_doc, "transactions": enriched}
+
+
+class ImportRow(BaseModel):
+    transaction_date: str
+    description: str
+    amount: float = Field(gt=0)
+    transaction_type: str
+    category: str | None = None
+    reference: str | None = None
+    is_essential: bool = True
+    payment_method: str = "net_banking"
+
+
+class StatementConfirmRequest(BaseModel):
+    import_id: str | None = None
+    account_id: str
+    rows: list[ImportRow] = Field(min_length=1, max_length=1000)
+    skip_duplicates: bool = True
+
+
+@router.post("/statements/confirm", tags=["Statements"])
+async def confirm_statement_import(
+    payload: StatementConfirmRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    ledger_service.get_account(store, user.uid, payload.account_id)
+    existing_txns = store.list_docs(user.uid, "transactions")
+    existing_fps = {
+        fingerprint_transaction(
+            t.get("account_id", ""),
+            t.get("transaction_date", ""),
+            int(t.get("amount_paise", 0)),
+            t.get("direction", "debit"),
+            t.get("description", ""),
+            t.get("reference") or "",
+        )
+        for t in existing_txns
+        if t.get("account_id") == payload.account_id
+    }
+
+    imported = 0
+    skipped = 0
+    errors: list[str] = []
+    for idx, row in enumerate(payload.rows):
+        amt_paise = rupees_to_paise(row.amount)
+        direction = ledger_service.txn_direction(row.transaction_type)
+        fp = fingerprint_transaction(
+            payload.account_id,
+            row.transaction_date,
+            amt_paise,
+            direction,
+            row.description,
+            row.reference or "",
+        )
+        if payload.skip_duplicates and fp in existing_fps:
+            skipped += 1
+            continue
+        try:
+            create_req = TransactionCreate(
+                account_id=payload.account_id,
+                transaction_type=row.transaction_type,  # type: ignore[arg-type]
+                amount=paise_to_float(amt_paise),
+                category=row.category,
+                description=row.description,
+                transaction_date=row.transaction_date,
+                payment_method=row.payment_method,  # type: ignore[arg-type]
+                reference=row.reference,
+                is_essential=row.is_essential,
+                data_source="statement_import",
+            )
+            ledger_service.create_transaction(store, user.uid, create_req)
+            existing_fps.add(fp)
+            imported += 1
+        except Exception as exc:
+            errors.append(f"Row {idx + 1}: {exc}")
+
+    if payload.import_id:
+        store.set_doc(
+            user.uid,
+            "statement_imports",
+            payload.import_id,
+            {"status": "imported", "imported_count": imported, "skipped_duplicates": skipped},
+            merge=True,
+        )
+    return {"imported_count": imported, "skipped_duplicates": skipped, "errors": errors}
+
+
+@router.get("/statements/history", tags=["Statements"])
+async def list_statement_imports(
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return store.list_docs(user.uid, "statement_imports")
+
+
+# --- Assets & Liabilities ---
+@router.get("/assets", response_model=list[AssetResponse], tags=["Assets"])
+async def list_assets(
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_assets(store, user.uid)
+
+
+@router.post("/assets", response_model=AssetResponse, status_code=status.HTTP_201_CREATED, tags=["Assets"])
+async def create_asset(
+    payload: AssetCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.create_asset(store, user.uid, payload)
+
+
+@router.patch("/assets/{asset_id}", response_model=AssetResponse, tags=["Assets"])
+async def update_asset(
+    asset_id: str,
+    payload: AssetUpdate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.update_asset(store, user.uid, asset_id, payload)
+
+
+@router.delete("/assets/{asset_id}", response_model=MessageResponse, tags=["Assets"])
+async def delete_asset(
+    asset_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    res = ledger_service.delete_asset(store, user.uid, asset_id)
+    return MessageResponse(message="Asset deleted.", data=res)
+
+
+@router.get("/liabilities", response_model=list[LiabilityResponse], tags=["Liabilities"])
+async def list_liabilities(
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.list_liabilities(store, user.uid)
+
+
+@router.post("/liabilities", response_model=LiabilityResponse, status_code=status.HTTP_201_CREATED, tags=["Liabilities"])
+async def create_liability(
+    payload: LiabilityCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.create_liability(store, user.uid, payload)
+
+
+@router.patch("/liabilities/{liability_id}", response_model=LiabilityResponse, tags=["Liabilities"])
+async def update_liability(
+    liability_id: str,
+    payload: LiabilityUpdate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    return ledger_service.update_liability(store, user.uid, liability_id, payload)
+
+
+@router.delete("/liabilities/{liability_id}", response_model=MessageResponse, tags=["Liabilities"])
+async def delete_liability(
+    liability_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    res = ledger_service.delete_liability(store, user.uid, liability_id)
+    return MessageResponse(message="Liability deleted.", data=res)
+
+
+# --- Analytics, Expense Forecasting & Financial Health ---
+@router.get("/analytics", tags=["Analytics"])
+async def get_analytics(
+    months: int = Query(default=12, ge=1, le=36),
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    txns = store.list_docs(user.uid, "transactions")
+    return analyze_spending(txns, months_window=months)
+
+
+@router.get("/predictions", tags=["Predictions"])
+async def get_predictions(
+    horizon_months: int = Query(default=3, ge=1, le=12),
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    txns = store.list_docs(user.uid, "transactions")
+    profile = store.get_doc(user.uid, "financial_profile", "main") or {}
+    prof_income = float(profile.get("monthly_take_home_salary", 0)) + float(profile.get("additional_monthly_income", 0))
+    result = forecast_expenses(txns, horizon_months=horizon_months, profile_monthly_income=prof_income)
+    store.set_doc(user.uid, "predictions", f"forecast_{horizon_months}m", result)
+    return result
+
+
+@router.get("/financial-health", tags=["Financial Health"])
+async def get_financial_health(
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    snapshot = ledger_service.compute_financial_snapshot(store, user.uid)
+    txns = store.list_docs(user.uid, "transactions")
+    spending = analyze_spending(txns)
+    profile = snapshot.get("profile_estimates") or {}
+    health = assess_financial_health(
+        total_assets=snapshot["total_assets"],
+        total_liabilities=snapshot["total_liabilities"],
+        liquid_funds=snapshot["liquid_funds"],
+        monthly_income=snapshot["monthly_income"] or float(profile.get("monthly_income", 0.0)),
+        monthly_expenses=snapshot["monthly_expenses"] or float(profile.get("monthly_expenses", 0.0)),
+        monthly_emi=snapshot["upcoming_emi_total"] or float(profile.get("existing_obligations", 0.0)),
+        preferred_emergency_months=int(profile.get("preferred_emergency_months", 6)),
+        expense_growth_pct=spending.get("expense_growth_pct"),
+    )
+    store.set_doc(user.uid, "financial_health", "latest", health)
+    return health

@@ -1,0 +1,1008 @@
+rules_version = '2';
+
+// ===============================================================
+// SpendWise AI - Cloud Firestore Security Rules (Prototype)
+// ===============================================================
+//
+// Access Model:
+// - Strictly user-isolated under /users/{userId} and its 20 subcollections.
+// - Default deny on all other paths. No unauthenticated or cross-user access.
+// - Firebase Admin SDK (used by the FastAPI backend) bypasses these rules.
+// - Parent existence check is intentionally NOT enforced on subcollections
+//   because the backend store writes directly to /users/{userId}/{col}/{docId}
+//   without requiring /users/{userId} to exist first.
+//
+// Assumed Data Model
+// ===============================================================
+//
+// All documents follow the store convention:
+//   - id: string (optional, immutable on update, must match docId when present)
+//   - user_id: string (optional, immutable on update, must match {userId} and auth.uid when present)
+//   - created_at: timestamp | ISO-8601 string (optional, immutable on update)
+//   - updated_at: timestamp | ISO-8601 string (optional)
+//
+// Collection: users/{userId}
+//   Client Access: owner read, create, update, delete (no role/admin/PII leak)
+//   Fields: id, uid, user_id, email, display_name, full_name, phone_number,
+//           photo_url, currency, locale, timezone, onboarding_completed,
+//           last_login_at, created_at, updated_at
+//
+// Subcollection: users/{userId}/financial_profile/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, monthly_income_paise, monthly_expense_paise,
+//           monthly_income, monthly_expense, employment_type, occupation,
+//           risk_profile, tax_regime, dependents, age, city, state, country,
+//           currency, financial_year_start_month, emergency_fund_target_months,
+//           savings_target_pct, notes, created_at, updated_at
+//
+// Subcollection: users/{userId}/financial_accounts/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), institution, account_type (req),
+//           masked_account_number, currency, balance_paise, balance,
+//           opening_balance_paise, credit_limit_paise, interest_rate_pct,
+//           is_active, is_default, include_in_net_worth, icon, color, notes,
+//           created_at, updated_at
+//
+// Subcollection: users/{userId}/transactions/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, account_id (req), to_account_id, category, category_id,
+//           subcategory, transaction_type (req), direction, amount_paise, amount,
+//           currency, transaction_date (req), description, merchant, reference,
+//           payment_method, tags, notes, is_recurring, recurring_frequency,
+//           is_transfer, transfer_id, import_id, fingerprint, status, location,
+//           receipt_path, created_at, updated_at
+//
+// Subcollection: users/{userId}/fund_transfers/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, from_account_id (req), to_account_id (req, != from),
+//           amount_paise, amount, fee_paise, currency, transfer_date (req),
+//           description, reference, notes, status, debit_transaction_id,
+//           credit_transaction_id, created_at, updated_at
+//
+// Subcollection: users/{userId}/categories/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), category_type (req), parent_id, icon, color,
+//           budget_paise, budget_amount, is_system, is_active, sort_order,
+//           created_at, updated_at
+//
+// Subcollection: users/{userId}/assets/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), asset_type (req), current_value_paise,
+//           current_value, purchase_value_paise, purchase_value, purchase_date,
+//           currency, liquidity, institution, expected_return_pct,
+//           valuation_date, notes, created_at, updated_at
+//
+// Subcollection: users/{userId}/liabilities/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), liability_type (req),
+//           outstanding_amount_paise, outstanding_amount, original_amount_paise,
+//           interest_rate_pct, due_date, minimum_payment_paise, currency, lender,
+//           status, notes, created_at, updated_at
+//
+// Subcollection: users/{userId}/investments/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), symbol, investment_type (req), account_id,
+//           platform, quantity, avg_buy_price_paise, current_price_paise,
+//           invested_amount_paise, current_value_paise, invested_amount,
+//           current_value, expected_return_pct, currency, purchase_date,
+//           maturity_date, sip_amount_paise, sip_day, is_active, notes,
+//           created_at, updated_at
+//
+// Subcollection: users/{userId}/loans/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), lender, loan_type (req), account_id,
+//           principal_paise, principal_amount, outstanding_paise,
+//           outstanding_amount, interest_rate_pct, tenure_months,
+//           remaining_months, emi_paise, emi_amount, emi_day, start_date,
+//           end_date, currency, status (req), notes, created_at, updated_at
+//
+// Subcollection: users/{userId}/financial_goals/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), goal_type, target_amount_paise,
+//           target_amount, current_amount_paise, current_amount,
+//           monthly_contribution_paise, target_date, priority, status,
+//           linked_account_id, linked_investment_ids, currency, icon, color,
+//           notes, created_at, updated_at
+//
+// Subcollection: users/{userId}/financial_scenarios/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), scenario_type, description, parameters,
+//           assumptions, results, horizon_months, is_favorite, status, notes,
+//           created_at, updated_at
+//
+// Subcollection: users/{userId}/stress_tests/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, name (req), test_type, shock_parameters, results,
+//           risk_level, survival_months, score, status, notes, created_at,
+//           updated_at
+//
+// Subcollection: users/{userId}/ai_conversations/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, title, messages (list <= 200), message_count, model,
+//           summary, context_refs (list <= 50), is_archived, last_message_at,
+//           created_at, updated_at
+//
+// Subcollection: users/{userId}/notifications/{docId}
+//   Client Access: owner read, delete; owner update ONLY is_read/read_at/updated_at;
+//                  create denied (backend Admin SDK only)
+//
+// Subcollection: users/{userId}/settings/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, currency, locale, timezone, theme, date_format,
+//           number_format, notifications_enabled, budget_alerts_enabled,
+//           bill_reminders_enabled, weekly_digest_enabled, ai_insights_enabled,
+//           biometric_lock_enabled, hide_balances, fiscal_year_start_month,
+//           preferences, created_at, updated_at
+//
+// Backend-Managed Subcollections (Admin SDK bypasses rules):
+//   - statement_imports/{docId}: owner read & delete; client create/update denied
+//   - reports/{docId}:           owner read & delete; client create/update denied
+//   - predictions/{docId}:       owner read only; client writes denied
+//   - financial_health/{docId}:  owner read only; client writes denied
+//   - idempotency_keys/{docId}:  owner read only; client writes denied
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Ownership/ID invariants enforced on both create and update
+    function isValidUserIdField(data, userId) {
+      return !('user_id' in data) ||
+        (data.user_id is string &&
+         data.user_id == userId &&
+         data.user_id == request.auth.uid);
+    }
+
+    function isValidDocIdField(data, docId) {
+      return !('id' in data) ||
+        (data.id is string &&
+         data.id == docId &&
+         data.id.size() >= 1 &&
+         data.id.size() <= 128);
+    }
+
+    function isValidRequiredString(data, field, minLen, maxLen) {
+      return (field in data) &&
+        data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalId(data, field) {
+      return isValidOptionalString(data, field, 1, 128);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is bool;
+    }
+
+    function isValidOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is int &&
+         data[field] >= minVal &&
+         data[field] <= maxVal);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is number &&
+         data[field] >= minVal &&
+         data[field] <= maxVal);
+    }
+
+    function isValidOptionalEnum(data, field, allowedValues) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field] in allowedValues);
+    }
+
+    function isValidRequiredEnum(data, field, allowedValues) {
+      return (field in data) &&
+        data[field] is string &&
+        data[field] in allowedValues;
+    }
+
+    function isValidOptionalList(data, field, maxItems) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is list && data[field].size() <= maxItems);
+    }
+
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is map && data[field].keys().size() <= maxKeys);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() >= 8 &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalCurrency(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].matches("^[A-Z]{3}$"));
+    }
+
+    // Format validation for ISO-8601 date or datetime strings
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})?)?$");
+    }
+
+    function isValidTimestampOrIso(val) {
+      return (val is timestamp) || isValidDateString(val);
+    }
+
+    function isValidOptionalTimestampOrIso(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidTimestampOrIso(data[field]);
+    }
+
+    function isValidRequiredTimestampOrIso(data, field) {
+      return (field in data) && isValidTimestampOrIso(data[field]);
+    }
+
+    // On create, native Firestore timestamps must be near request.time
+    function isValidCreatedAtOnCreate(data) {
+      return !('created_at' in data) ||
+        data.created_at == null ||
+        (data.created_at is timestamp &&
+         data.created_at >= request.time - duration.value(5, 'm') &&
+         data.created_at <= request.time + duration.value(1, 'm')) ||
+        isValidDateString(data.created_at);
+    }
+
+    // Prevent path traversal and cross-user Storage path references
+    function isScopedPath(path, userId) {
+      return path is string &&
+        path.size() > userId.size() + 7 &&
+        path.size() <= 512 &&
+        path[0:(userId.size() + 7)] == "users/" + userId + "/" &&
+        !path.matches(".*\\.\\..*");
+    }
+
+    function isValidOptionalScopedPath(data, field, userId) {
+      return !(field in data) ||
+        data[field] == null ||
+        isScopedPath(data[field], userId);
+    }
+
+    // Common base invariants for all user-owned subcollection documents
+    function isValidBase(data, userId, docId) {
+      return isValidDocIdField(data, docId) &&
+        isValidUserIdField(data, userId) &&
+        isValidOptionalTimestampOrIso(data, 'created_at') &&
+        isValidOptionalTimestampOrIso(data, 'updated_at');
+    }
+
+    function immutableBaseFieldsUnchanged() {
+      return areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUserDoc(data, userId) {
+      let allowed = [
+        'id', 'uid', 'user_id', 'email', 'display_name', 'full_name',
+        'phone_number', 'photo_url', 'currency', 'locale', 'timezone',
+        'onboarding_completed', 'last_login_at', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        isValidBase(data, userId, userId) &&
+        (!('uid' in data) || (data.uid is string && data.uid == userId && data.uid == request.auth.uid)) &&
+        (!('email' in data) || data.email == null || isValidEmail(data.email)) &&
+        isValidOptionalString(data, 'display_name', 1, 100) &&
+        isValidOptionalString(data, 'full_name', 1, 120) &&
+        isValidOptionalString(data, 'phone_number', 6, 24) &&
+        (!('photo_url' in data) || data.photo_url == null || isValidUrl(data.photo_url)) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalString(data, 'locale', 2, 20) &&
+        isValidOptionalString(data, 'timezone', 1, 64) &&
+        isValidOptionalBool(data, 'onboarding_completed') &&
+        isValidOptionalTimestampOrIso(data, 'last_login_at');
+    }
+
+    function isValidFinancialProfile(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'monthly_income_paise', 'monthly_expense_paise',
+        'monthly_income', 'monthly_expense', 'employment_type', 'occupation',
+        'risk_profile', 'tax_regime', 'dependents', 'age', 'city', 'state',
+        'country', 'currency', 'financial_year_start_month',
+        'emergency_fund_target_months', 'savings_target_pct', 'notes',
+        'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        isValidBase(data, userId, docId) &&
+        isValidOptionalInt(data, 'monthly_income_paise', 0, 100000000000000) &&
+        isValidOptionalInt(data, 'monthly_expense_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'monthly_income', 0, 1000000000000) &&
+        isValidOptionalNumber(data, 'monthly_expense', 0, 1000000000000) &&
+        isValidOptionalEnum(data, 'employment_type', [
+          'salaried', 'self_employed', 'business', 'freelance',
+          'student', 'retired', 'unemployed', 'other'
+        ]) &&
+        isValidOptionalString(data, 'occupation', 0, 100) &&
+        isValidOptionalEnum(data, 'risk_profile', ['conservative', 'moderate', 'aggressive', 'balanced']) &&
+        isValidOptionalEnum(data, 'tax_regime', ['old', 'new']) &&
+        isValidOptionalInt(data, 'dependents', 0, 30) &&
+        isValidOptionalInt(data, 'age', 18, 120) &&
+        isValidOptionalString(data, 'city', 0, 100) &&
+        isValidOptionalString(data, 'state', 0, 100) &&
+        isValidOptionalString(data, 'country', 0, 100) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalInt(data, 'financial_year_start_month', 1, 12) &&
+        isValidOptionalNumber(data, 'emergency_fund_target_months', 0, 120) &&
+        isValidOptionalNumber(data, 'savings_target_pct', 0, 100) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidFinancialAccount(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'institution', 'account_type',
+        'masked_account_number', 'currency', 'balance_paise', 'balance',
+        'opening_balance_paise', 'credit_limit_paise', 'interest_rate_pct',
+        'is_active', 'is_default', 'include_in_net_worth', 'icon', 'color',
+        'notes', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name', 'account_type']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 120) &&
+        isValidOptionalString(data, 'institution', 0, 120) &&
+        isValidRequiredEnum(data, 'account_type', [
+          'savings', 'checking', 'current', 'salary', 'credit_card', 'cash',
+          'wallet', 'upi', 'fd', 'rd', 'demat', 'brokerage', 'ppf', 'epf',
+          'nps', 'other'
+        ]) &&
+        isValidOptionalString(data, 'masked_account_number', 4, 32) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalInt(data, 'balance_paise', -100000000000000, 100000000000000) &&
+        isValidOptionalNumber(data, 'balance', -1000000000000, 1000000000000) &&
+        isValidOptionalInt(data, 'opening_balance_paise', -100000000000000, 100000000000000) &&
+        isValidOptionalInt(data, 'credit_limit_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'interest_rate_pct', 0, 100) &&
+        isValidOptionalBool(data, 'is_active') &&
+        isValidOptionalBool(data, 'is_default') &&
+        isValidOptionalBool(data, 'include_in_net_worth') &&
+        isValidOptionalString(data, 'icon', 0, 64) &&
+        isValidOptionalString(data, 'color', 0, 32) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidTransaction(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'account_id', 'to_account_id', 'category',
+        'category_id', 'subcategory', 'transaction_type', 'direction',
+        'amount_paise', 'amount', 'currency', 'transaction_date',
+        'description', 'merchant', 'reference', 'payment_method', 'tags',
+        'notes', 'is_recurring', 'recurring_frequency', 'is_transfer',
+        'transfer_id', 'import_id', 'fingerprint', 'status', 'location',
+        'receipt_path', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['account_id', 'transaction_type', 'transaction_date']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'account_id', 1, 128) &&
+        isValidOptionalId(data, 'to_account_id') &&
+        isValidOptionalString(data, 'category', 0, 80) &&
+        isValidOptionalId(data, 'category_id') &&
+        isValidOptionalString(data, 'subcategory', 0, 80) &&
+        isValidRequiredEnum(data, 'transaction_type', [
+          'income', 'expense', 'transfer', 'investment',
+          'loan_payment', 'refund', 'adjustment'
+        ]) &&
+        isValidOptionalEnum(data, 'direction', ['debit', 'credit', 'inflow', 'outflow']) &&
+        isValidOptionalInt(data, 'amount_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'amount', 0, 1000000000000) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidRequiredTimestampOrIso(data, 'transaction_date') &&
+        isValidOptionalString(data, 'description', 0, 500) &&
+        isValidOptionalString(data, 'merchant', 0, 150) &&
+        isValidOptionalString(data, 'reference', 0, 128) &&
+        isValidOptionalString(data, 'payment_method', 0, 64) &&
+        isValidOptionalList(data, 'tags', 20) &&
+        isValidOptionalString(data, 'notes', 0, 2000) &&
+        isValidOptionalBool(data, 'is_recurring') &&
+        isValidOptionalEnum(data, 'recurring_frequency', [
+          'daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'
+        ]) &&
+        isValidOptionalBool(data, 'is_transfer') &&
+        isValidOptionalId(data, 'transfer_id') &&
+        isValidOptionalId(data, 'import_id') &&
+        isValidOptionalString(data, 'fingerprint', 0, 128) &&
+        isValidOptionalEnum(data, 'status', ['pending', 'posted', 'cleared', 'cancelled', 'reconciled']) &&
+        isValidOptionalString(data, 'location', 0, 200) &&
+        isValidOptionalScopedPath(data, 'receipt_path', userId);
+    }
+
+    function isValidFundTransfer(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'from_account_id', 'to_account_id', 'amount_paise',
+        'amount', 'fee_paise', 'currency', 'transfer_date', 'description',
+        'reference', 'notes', 'status', 'debit_transaction_id',
+        'credit_transaction_id', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['from_account_id', 'to_account_id', 'transfer_date']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'from_account_id', 1, 128) &&
+        isValidRequiredString(data, 'to_account_id', 1, 128) &&
+        data.from_account_id != data.to_account_id &&
+        isValidOptionalInt(data, 'amount_paise', 1, 100000000000000) &&
+        isValidOptionalNumber(data, 'amount', 0.01, 1000000000000) &&
+        isValidOptionalInt(data, 'fee_paise', 0, 1000000000000) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidRequiredTimestampOrIso(data, 'transfer_date') &&
+        isValidOptionalString(data, 'description', 0, 500) &&
+        isValidOptionalString(data, 'reference', 0, 128) &&
+        isValidOptionalString(data, 'notes', 0, 1000) &&
+        isValidOptionalEnum(data, 'status', ['pending', 'completed', 'cancelled', 'reversed', 'failed']) &&
+        isValidOptionalId(data, 'debit_transaction_id') &&
+        isValidOptionalId(data, 'credit_transaction_id');
+    }
+
+    function isValidCategory(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'category_type', 'parent_id', 'icon', 'color',
+        'budget_paise', 'budget_amount', 'is_system', 'is_active',
+        'sort_order', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name', 'category_type']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 80) &&
+        isValidRequiredEnum(data, 'category_type', ['income', 'expense', 'transfer', 'investment', 'savings', 'both']) &&
+        isValidOptionalId(data, 'parent_id') &&
+        isValidOptionalString(data, 'icon', 0, 64) &&
+        isValidOptionalString(data, 'color', 0, 32) &&
+        isValidOptionalInt(data, 'budget_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'budget_amount', 0, 1000000000000) &&
+        isValidOptionalBool(data, 'is_system') &&
+        isValidOptionalBool(data, 'is_active') &&
+        isValidOptionalInt(data, 'sort_order', 0, 10000);
+    }
+
+    function isValidAsset(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'asset_type', 'current_value_paise',
+        'current_value', 'purchase_value_paise', 'purchase_value',
+        'purchase_date', 'currency', 'liquidity', 'institution',
+        'expected_return_pct', 'valuation_date', 'notes', 'created_at',
+        'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name', 'asset_type']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidRequiredEnum(data, 'asset_type', [
+          'cash', 'bank', 'real_estate', 'vehicle', 'gold', 'equity',
+          'mutual_fund', 'fd', 'rd', 'ppf', 'epf', 'nps', 'bond',
+          'crypto', 'collectible', 'business', 'other'
+        ]) &&
+        isValidOptionalInt(data, 'current_value_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'current_value', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'purchase_value_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'purchase_value', 0, 1000000000000) &&
+        isValidOptionalTimestampOrIso(data, 'purchase_date') &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalEnum(data, 'liquidity', ['high', 'medium', 'low']) &&
+        isValidOptionalString(data, 'institution', 0, 120) &&
+        isValidOptionalNumber(data, 'expected_return_pct', -100, 500) &&
+        isValidOptionalTimestampOrIso(data, 'valuation_date') &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidLiability(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'liability_type', 'outstanding_amount_paise',
+        'outstanding_amount', 'original_amount_paise', 'interest_rate_pct',
+        'due_date', 'minimum_payment_paise', 'currency', 'lender', 'status',
+        'notes', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name', 'liability_type']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidRequiredEnum(data, 'liability_type', [
+          'credit_card', 'personal_loan', 'home_loan', 'auto_loan',
+          'education_loan', 'business_loan', 'mortgage', 'tax_due',
+          'payable', 'other'
+        ]) &&
+        isValidOptionalInt(data, 'outstanding_amount_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'outstanding_amount', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'original_amount_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'interest_rate_pct', 0, 200) &&
+        isValidOptionalTimestampOrIso(data, 'due_date') &&
+        isValidOptionalInt(data, 'minimum_payment_paise', 0, 100000000000000) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalString(data, 'lender', 0, 120) &&
+        isValidOptionalEnum(data, 'status', ['active', 'paid_off', 'closed', 'defaulted', 'paused']) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidInvestment(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'symbol', 'investment_type', 'account_id',
+        'platform', 'quantity', 'avg_buy_price_paise', 'current_price_paise',
+        'invested_amount_paise', 'current_value_paise', 'invested_amount',
+        'current_value', 'expected_return_pct', 'currency', 'purchase_date',
+        'maturity_date', 'sip_amount_paise', 'sip_day', 'is_active', 'notes',
+        'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name', 'investment_type']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidOptionalString(data, 'symbol', 0, 32) &&
+        isValidRequiredEnum(data, 'investment_type', [
+          'equity', 'mutual_fund', 'etf', 'bond', 'fd', 'rd', 'ppf', 'epf',
+          'nps', 'gold', 'sgb', 'reit', 'crypto', 'real_estate', 'other'
+        ]) &&
+        isValidOptionalId(data, 'account_id') &&
+        isValidOptionalString(data, 'platform', 0, 120) &&
+        isValidOptionalNumber(data, 'quantity', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'avg_buy_price_paise', 0, 100000000000000) &&
+        isValidOptionalInt(data, 'current_price_paise', 0, 100000000000000) &&
+        isValidOptionalInt(data, 'invested_amount_paise', 0, 100000000000000) &&
+        isValidOptionalInt(data, 'current_value_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'invested_amount', 0, 1000000000000) &&
+        isValidOptionalNumber(data, 'current_value', 0, 1000000000000) &&
+        isValidOptionalNumber(data, 'expected_return_pct', -100, 500) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalTimestampOrIso(data, 'purchase_date') &&
+        isValidOptionalTimestampOrIso(data, 'maturity_date') &&
+        isValidOptionalInt(data, 'sip_amount_paise', 0, 100000000000000) &&
+        isValidOptionalInt(data, 'sip_day', 1, 31) &&
+        isValidOptionalBool(data, 'is_active') &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidLoan(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'lender', 'loan_type', 'account_id',
+        'principal_paise', 'principal_amount', 'outstanding_paise',
+        'outstanding_amount', 'interest_rate_pct', 'tenure_months',
+        'remaining_months', 'emi_paise', 'emi_amount', 'emi_day', 'start_date',
+        'end_date', 'currency', 'status', 'notes', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name', 'loan_type', 'status']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidOptionalString(data, 'lender', 0, 120) &&
+        isValidRequiredEnum(data, 'loan_type', [
+          'home', 'auto', 'personal', 'education', 'business', 'gold',
+          'credit_card_emi', 'consumer_durable', 'other'
+        ]) &&
+        isValidOptionalId(data, 'account_id') &&
+        isValidOptionalInt(data, 'principal_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'principal_amount', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'outstanding_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'outstanding_amount', 0, 1000000000000) &&
+        isValidOptionalNumber(data, 'interest_rate_pct', 0, 100) &&
+        isValidOptionalInt(data, 'tenure_months', 1, 600) &&
+        isValidOptionalInt(data, 'remaining_months', 0, 600) &&
+        isValidOptionalInt(data, 'emi_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'emi_amount', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'emi_day', 1, 31) &&
+        isValidOptionalTimestampOrIso(data, 'start_date') &&
+        isValidOptionalTimestampOrIso(data, 'end_date') &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidRequiredEnum(data, 'status', ['active', 'closed', 'paid_off', 'foreclosed', 'paused', 'defaulted']) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidFinancialGoal(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'goal_type', 'target_amount_paise',
+        'target_amount', 'current_amount_paise', 'current_amount',
+        'monthly_contribution_paise', 'target_date', 'priority', 'status',
+        'linked_account_id', 'linked_investment_ids', 'currency', 'icon',
+        'color', 'notes', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidOptionalEnum(data, 'goal_type', [
+          'emergency_fund', 'retirement', 'house', 'car', 'education',
+          'vacation', 'wedding', 'debt_free', 'wealth', 'custom', 'other'
+        ]) &&
+        isValidOptionalInt(data, 'target_amount_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'target_amount', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'current_amount_paise', 0, 100000000000000) &&
+        isValidOptionalNumber(data, 'current_amount', 0, 1000000000000) &&
+        isValidOptionalInt(data, 'monthly_contribution_paise', 0, 100000000000000) &&
+        isValidOptionalTimestampOrIso(data, 'target_date') &&
+        isValidOptionalEnum(data, 'priority', ['low', 'medium', 'high', 'critical']) &&
+        isValidOptionalEnum(data, 'status', ['active', 'paused', 'completed', 'achieved', 'cancelled']) &&
+        isValidOptionalId(data, 'linked_account_id') &&
+        isValidOptionalList(data, 'linked_investment_ids', 50) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalString(data, 'icon', 0, 64) &&
+        isValidOptionalString(data, 'color', 0, 32) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidFinancialScenario(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'scenario_type', 'description', 'parameters',
+        'assumptions', 'results', 'horizon_months', 'is_favorite', 'status',
+        'notes', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidOptionalEnum(data, 'scenario_type', [
+          'income_change', 'expense_change', 'investment_growth',
+          'loan_prepayment', 'retirement', 'emergency', 'purchase', 'custom'
+        ]) &&
+        isValidOptionalString(data, 'description', 0, 1000) &&
+        isValidOptionalMap(data, 'parameters', 50) &&
+        isValidOptionalMap(data, 'assumptions', 50) &&
+        isValidOptionalMap(data, 'results', 50) &&
+        isValidOptionalInt(data, 'horizon_months', 1, 600) &&
+        isValidOptionalBool(data, 'is_favorite') &&
+        isValidOptionalEnum(data, 'status', ['draft', 'active', 'archived', 'completed']) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidStressTest(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'name', 'test_type', 'shock_parameters', 'results',
+        'risk_level', 'survival_months', 'score', 'status', 'notes',
+        'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['name']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'name', 1, 150) &&
+        isValidOptionalString(data, 'test_type', 0, 64) &&
+        isValidOptionalMap(data, 'shock_parameters', 50) &&
+        isValidOptionalMap(data, 'results', 50) &&
+        isValidOptionalEnum(data, 'risk_level', ['low', 'moderate', 'high', 'critical']) &&
+        isValidOptionalNumber(data, 'survival_months', 0, 1200) &&
+        isValidOptionalNumber(data, 'score', 0, 100) &&
+        isValidOptionalEnum(data, 'status', ['pending', 'completed', 'failed', 'archived']) &&
+        isValidOptionalString(data, 'notes', 0, 1000);
+    }
+
+    function isValidAIConversation(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'title', 'messages', 'message_count', 'model',
+        'summary', 'context_refs', 'is_archived', 'last_message_at',
+        'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        isValidBase(data, userId, docId) &&
+        isValidOptionalString(data, 'title', 0, 200) &&
+        isValidOptionalList(data, 'messages', 200) &&
+        isValidOptionalInt(data, 'message_count', 0, 10000) &&
+        isValidOptionalString(data, 'model', 0, 64) &&
+        isValidOptionalString(data, 'summary', 0, 4000) &&
+        isValidOptionalList(data, 'context_refs', 50) &&
+        isValidOptionalBool(data, 'is_archived') &&
+        isValidOptionalTimestampOrIso(data, 'last_message_at');
+    }
+
+    // Notifications: owners may only toggle read state; all other fields stay immutable
+    function isValidNotificationUpdate(data, userId, docId) {
+      return isValidBase(data, userId, docId) &&
+        immutableBaseFieldsUnchanged() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_read', 'read_at', 'updated_at']) &&
+        isValidOptionalBool(data, 'is_read') &&
+        isValidOptionalTimestampOrIso(data, 'read_at');
+    }
+
+    function isValidSettings(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'currency', 'locale', 'timezone', 'theme',
+        'date_format', 'number_format', 'notifications_enabled',
+        'budget_alerts_enabled', 'bill_reminders_enabled',
+        'weekly_digest_enabled', 'ai_insights_enabled',
+        'biometric_lock_enabled', 'hide_balances', 'fiscal_year_start_month',
+        'preferences', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        isValidBase(data, userId, docId) &&
+        isValidOptionalCurrency(data, 'currency') &&
+        isValidOptionalString(data, 'locale', 2, 20) &&
+        isValidOptionalString(data, 'timezone', 1, 64) &&
+        isValidOptionalEnum(data, 'theme', ['light', 'dark', 'system']) &&
+        isValidOptionalString(data, 'date_format', 1, 32) &&
+        isValidOptionalString(data, 'number_format', 1, 32) &&
+        isValidOptionalBool(data, 'notifications_enabled') &&
+        isValidOptionalBool(data, 'budget_alerts_enabled') &&
+        isValidOptionalBool(data, 'bill_reminders_enabled') &&
+        isValidOptionalBool(data, 'weekly_digest_enabled') &&
+        isValidOptionalBool(data, 'ai_insights_enabled') &&
+        isValidOptionalBool(data, 'biometric_lock_enabled') &&
+        isValidOptionalBool(data, 'hide_balances') &&
+        isValidOptionalInt(data, 'fiscal_year_start_month', 1, 12) &&
+        isValidOptionalMap(data, 'preferences', 30);
+    }
+
+    // ===============================================================
+    // User Root Document & Strictly Owned Subcollections
+    // ===============================================================
+
+    match /users/{userId} {
+      // Strict owner-only read prevents PII leaks (email, phone, settings)
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidUserDoc(request.resource.data, userId) &&
+        isValidCreatedAtOnCreate(request.resource.data);
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        isValidUserDoc(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['id', 'uid', 'user_id', 'created_at']);
+      allow delete: if isOwner(userId);
+
+      // --- User-Managed Subcollections ---
+
+      match /financial_profile/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidFinancialProfile(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidFinancialProfile(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /financial_accounts/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidFinancialAccount(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidFinancialAccount(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /transactions/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidTransaction(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidTransaction(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /fund_transfers/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidFundTransfer(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidFundTransfer(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /categories/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidCategory(request.resource.data, userId, docId) &&
+          (!('is_system' in request.resource.data) || request.resource.data.is_system == false) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidCategory(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged() &&
+          areImmutableFieldsUnchanged(['is_system']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /assets/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidAsset(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidAsset(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /liabilities/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidLiability(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidLiability(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /investments/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidInvestment(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidInvestment(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /loans/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidLoan(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidLoan(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /financial_goals/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidFinancialGoal(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidFinancialGoal(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /financial_scenarios/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidFinancialScenario(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidFinancialScenario(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /stress_tests/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidStressTest(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidStressTest(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /ai_conversations/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidAIConversation(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidAIConversation(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /notifications/{docId} {
+        allow read: if isOwner(userId);
+        // Server Admin SDK creates notifications; clients may only mark read or delete
+        allow create: if false;
+        allow update: if isOwner(userId) &&
+          isValidNotificationUpdate(request.resource.data, userId, docId);
+        allow delete: if isOwner(userId);
+      }
+
+      match /settings/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidSettings(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidSettings(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      // --- Backend-Managed Subcollections (Admin SDK bypasses rules) ---
+
+      match /statement_imports/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /reports/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /predictions/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      match /financial_health/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      match /idempotency_keys/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Default deny all other paths and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
