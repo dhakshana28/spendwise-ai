@@ -44,22 +44,34 @@ class ApiClient {
 
   String get currentBaseUrl => _baseUrl;
 
+  /// Normalize base URL so `/api/v1` is always present exactly once and never duplicated.
+  static String normalizeBaseUrl(String raw) {
+    var cleaned = raw.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) return '';
+    // Collapse accidental duplicate `/api/v1/api/v1` suffixes
+    cleaned = cleaned.replaceAll(RegExp(r'(/api/v1)+$'), '/api/v1');
+    if (!cleaned.endsWith('/api/v1')) {
+      cleaned = '$cleaned/api/v1';
+    }
+    return cleaned;
+  }
+
   Future<void> setBaseUrl(String url) async {
-    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleaned = normalizeBaseUrl(url);
     if (cleaned.isEmpty) {
       await _storage.delete(key: AppConstants.keyApiBaseUrl);
-      _baseUrl = AppConstants.defaultApiBaseUrl;
+      _baseUrl = normalizeBaseUrl(AppConstants.defaultApiBaseUrl);
       return;
     }
     final parsed = Uri.tryParse(cleaned);
     if (parsed == null || !parsed.hasScheme || !parsed.hasAuthority) {
       throw ApiException(
-        message: 'Enter a valid server URL starting with https:// (e.g. https://spendwise-ai-backend.onrender.com/api/v1).',
+        message: 'Enter a valid server URL starting with https:// (e.g. https://your-service.onrender.com/api/v1).',
       );
     }
-    if (AppConstants.isProduction && parsed.scheme != 'https') {
+    if (AppConstants.isProduction && (parsed.scheme != 'https' || AppConstants.isLocalhostUrl(cleaned))) {
       throw ApiException(
-        message: 'Production builds require a secure HTTPS backend URL.',
+        message: 'Production builds require a public HTTPS backend URL (localhost is not allowed).',
       );
     }
     await _storage.write(key: AppConstants.keyApiBaseUrl, value: cleaned);
@@ -69,15 +81,26 @@ class ApiClient {
   Future<String> _resolveBaseUrl() async {
     final savedUrl = await _storage.read(key: AppConstants.keyApiBaseUrl);
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-      _baseUrl = savedUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final normSaved = normalizeBaseUrl(savedUrl);
+      // In production, purge any stale localhost / non-HTTPS URL saved from earlier dev builds.
+      final invalidForProd = AppConstants.isProduction &&
+          (AppConstants.isLocalhostUrl(normSaved) || !normSaved.startsWith('https://'));
+      if (invalidForProd) {
+        await _storage.delete(key: AppConstants.keyApiBaseUrl);
+        _baseUrl = normalizeBaseUrl(AppConstants.defaultApiBaseUrl);
+      } else {
+        _baseUrl = normSaved;
+      }
     } else if (_baseUrl.isEmpty) {
-      _baseUrl = AppConstants.defaultApiBaseUrl;
+      _baseUrl = normalizeBaseUrl(AppConstants.defaultApiBaseUrl);
+    } else {
+      _baseUrl = normalizeBaseUrl(_baseUrl);
     }
     if (_baseUrl.isEmpty) {
       throw ApiException(
         code: 'server_not_configured',
         message:
-            'Cloud backend URL is not configured yet. Open "Backend Server URL" on Sign In and enter your deployed HTTPS Render URL (e.g. https://your-service.onrender.com/api/v1).',
+            'Cloud backend URL is not configured yet. Open "Cloud Backend Server URL" on Sign In and enter your deployed HTTPS Render URL (e.g. https://your-service.onrender.com/api/v1).',
       );
     }
     return _baseUrl;
@@ -85,7 +108,11 @@ class ApiClient {
 
   Future<Uri> _buildUri(String path, [Map<String, dynamic>? query]) async {
     final base = await _resolveBaseUrl();
-    final cleanPath = path.startsWith('/') ? path : '/$path';
+    var cleanPath = path.startsWith('/') ? path : '/$path';
+    // Guard against duplicating `/api/v1` if caller accidentally included it.
+    if (base.endsWith('/api/v1') && cleanPath.startsWith('/api/v1/')) {
+      cleanPath = cleanPath.substring('/api/v1'.length);
+    }
     final uri = Uri.parse('$base$cleanPath');
     if (query == null || query.isEmpty) return uri;
     final params = <String, String>{};
@@ -317,6 +344,14 @@ class ApiClient {
         }
       }
     } catch (_) {}
+    if (res.statusCode == 404) {
+      final path = res.request?.url.toString() ?? _baseUrl;
+      return ApiException(
+        message: 'Endpoint not found (404): $path. Verify the deployed backend is the SpendWise AI /api/v1 server.',
+        statusCode: 404,
+        code: 'not_found',
+      );
+    }
     if (res.statusCode == 401) {
       return ApiException(
         message: 'Session expired or invalid credentials. Please sign in again.',

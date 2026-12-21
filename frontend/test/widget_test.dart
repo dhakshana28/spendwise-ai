@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:spendwise_ai/core/network/api_client.dart';
 import 'package:spendwise_ai/core/theme/app_theme.dart';
 import 'package:spendwise_ai/core/utils/formatters.dart';
 import 'package:spendwise_ai/core/validators/validators.dart';
@@ -37,6 +38,23 @@ void main() {
       expect(AppValidators.interestRate('75'), isNotNull);
       expect(AppValidators.tenureMonths('60'), isNull);
       expect(AppValidators.tenureMonths('0'), isNotNull);
+    });
+  });
+
+  group('ApiClient URL normalization', () {
+    test('ensures /api/v1 is appended once and never duplicated', () {
+      expect(
+        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend.onrender.com'),
+        'https://spendwise-ai-backend.onrender.com/api/v1',
+      );
+      expect(
+        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend.onrender.com/api/v1/'),
+        'https://spendwise-ai-backend.onrender.com/api/v1',
+      );
+      expect(
+        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend.onrender.com/api/v1/api/v1/'),
+        'https://spendwise-ai-backend.onrender.com/api/v1',
+      );
     });
   });
 

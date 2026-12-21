@@ -86,7 +86,19 @@ async def unhandled_exception_handler(_request: Request, exc: Exception):
     )
 
 
-# Root health endpoint
+# Root status & health endpoints
+@app.get("/", tags=["System"])
+async def root_status():
+    return {
+        "app": settings.app_name,
+        "version": "1.0.0",
+        "status": "running",
+        "api_prefix": settings.api_v1_prefix,
+        "health": f"{settings.api_v1_prefix}/health",
+        "docs": "/docs",
+    }
+
+
 @app.get("/health", tags=["System"])
 async def root_health():
     return {"status": "ok", "app": settings.app_name, "version": "1.0.0"}
