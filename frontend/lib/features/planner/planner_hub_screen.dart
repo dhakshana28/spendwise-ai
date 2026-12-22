@@ -1,3 +1,4 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -503,8 +504,25 @@ class _GoalsScreenState extends State<GoalsScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(g['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                Expanded(child: Text(g['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
                                 Text('${g['completion_percentage']}%', style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary)),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Delete goal',
+                                  icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.expense),
+                                  onPressed: () async {
+                                    final auth = context.read<AuthController>();
+                                    final ok = await confirmDestructiveAction(
+                                      context,
+                                      title: 'Delete Goal',
+                                      message: 'Remove "${g['name']}"?',
+                                    );
+                                    if (ok && mounted) {
+                                      await auth.api.delete('/goals/${g['id']}');
+                                      _load();
+                                    }
+                                  },
+                                ),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -637,6 +655,68 @@ class _OptimisationScreenState extends State<OptimisationScreen> {
             const SizedBox(height: 16),
             Text('${_res!['feasible_strategy_count']} / ${_res!['total_strategies_evaluated']} strategies satisfy all constraints', style: const TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
+            if (strats.isNotEmpty) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 16, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Projected Net Worth Comparison', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 190,
+                        child: BarChart(
+                          BarChartData(
+                            gridData: const FlGridData(show: true, drawVerticalLine: false),
+                            borderData: FlBorderData(show: false),
+                            titlesData: FlTitlesData(
+                              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              leftTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  reservedSize: 48,
+                                  getTitlesWidget: (v, _) => Text(AppFormatters.compactInr(v), style: const TextStyle(fontSize: 9.5)),
+                                ),
+                              ),
+                              bottomTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  getTitlesWidget: (idx, _) {
+                                    final i = idx.toInt();
+                                    if (i < 0 || i >= strats.length) return const SizedBox.shrink();
+                                    final key = strats[i]['strategy_key']?.toString() ?? '';
+                                    final lbl = key.startsWith('strategy_') && key.length > 9 ? key[9].toUpperCase() : '${i + 1}';
+                                    return Padding(padding: const EdgeInsets.only(top: 6), child: Text(lbl, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)));
+                                  },
+                                ),
+                              ),
+                            ),
+                            barGroups: List.generate(strats.length, (i) {
+                              final nw = ((strats[i]['outcome_at_horizon']?['projected_net_worth'] as num?) ?? 0).toDouble();
+                              final feasible = strats[i]['feasible'] == true;
+                              return BarChartGroupData(
+                                x: i,
+                                barRods: [
+                                  BarChartRodData(
+                                    toY: nw,
+                                    width: 16,
+                                    color: feasible ? AppColors.primary : AppColors.warning,
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                ],
+                              );
+                            }),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             ...strats.map((s) {
               final feasible = s['feasible'] == true;
               final loan = Map<String, dynamic>.from(s['loan'] as Map);
@@ -774,6 +854,74 @@ class _StressTestingScreenState extends State<StressTestingScreen> {
               ),
             ),
             const SizedBox(height: 10),
+            if ((_res!['baseline_series'] as List?)?.isNotEmpty == true &&
+                (_res!['stressed_series'] as List?)?.isNotEmpty == true) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 16, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Baseline vs Stressed Emergency Fund', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 190,
+                        child: LineChart(
+                          LineChartData(
+                            gridData: const FlGridData(show: true, drawVerticalLine: false),
+                            borderData: FlBorderData(show: false),
+                            titlesData: FlTitlesData(
+                              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              leftTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  reservedSize: 48,
+                                  getTitlesWidget: (v, _) => Text(AppFormatters.compactInr(v), style: const TextStyle(fontSize: 9.5)),
+                                ),
+                              ),
+                              bottomTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  getTitlesWidget: (v, _) => Text('M${v.toInt()}', style: const TextStyle(fontSize: 9.5)),
+                                ),
+                              ),
+                            ),
+                            lineBarsData: [
+                              LineChartBarData(
+                                color: AppColors.income,
+                                barWidth: 2.5,
+                                dotData: const FlDotData(show: false),
+                                spots: [
+                                  for (final p in (_res!['baseline_series'] as List))
+                                    FlSpot(
+                                      ((p['month'] as num?) ?? 0).toDouble(),
+                                      ((p['emergency_fund'] as num?) ?? 0).toDouble(),
+                                    ),
+                                ],
+                              ),
+                              LineChartBarData(
+                                color: AppColors.expense,
+                                barWidth: 2.5,
+                                dotData: const FlDotData(show: false),
+                                spots: [
+                                  for (final p in (_res!['stressed_series'] as List))
+                                    FlSpot(
+                                      ((p['month'] as num?) ?? 0).toDouble(),
+                                      ((p['emergency_fund'] as num?) ?? 0).toDouble(),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             DisclaimerChip(text: _res!['disclaimer'].toString()),
           ],
         ],

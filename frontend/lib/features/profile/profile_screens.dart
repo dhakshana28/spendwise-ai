@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -105,14 +106,14 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _busy = false;
 
-  Future<void> _downloadReport() async {
+  Future<void> _downloadReport({String period = 'monthly'}) async {
     setState(() => _busy = true);
     try {
-      final bytes = await context.read<AuthController>().api.getBytes('/reports/pdf');
+      final bytes = await context.read<AuthController>().api.getBytes('/reports/pdf?period=$period');
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/SpendWise_Financial_Report.pdf');
+      final file = File('${dir.path}/SpendWise_${period}_Report.pdf');
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'SpendWise AI Financial Report'));
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'SpendWise AI $period Financial Report'));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Report failed: $e')));
     } finally {
@@ -155,6 +156,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _deleteAccount() async {
+    final ok = await confirmDestructiveAction(
+      context,
+      title: 'Delete Account Permanently',
+      message: 'This deletes all your financial records from Cloud Firestore and attempts to delete your Firebase login account. This cannot be undone.',
+      confirmLabel: 'Delete Account',
+    );
+    if (!ok || !mounted) return;
+    final auth = context.read<AuthController>();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await auth.api.delete('/auth/delete-data');
+      await UserDataCache.clearAll();
+      try {
+        await FirebaseAuth.instance.currentUser?.delete();
+      } catch (_) {
+        // Requires recent sign-in if Firebase Auth rejects stale credential.
+      }
+      await auth.signOut();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
@@ -189,9 +214,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.picture_as_pdf_outlined, color: AppColors.expense),
-                  title: const Text('Generate & Share PDF Report'),
+                  title: const Text('Monthly PDF Report'),
                   trailing: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.share_outlined),
-                  onTap: _busy ? null : _downloadReport,
+                  onTap: _busy ? null : () => _downloadReport(period: 'monthly'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.summarize_outlined, color: AppColors.primary),
+                  title: const Text('Yearly PDF Report'),
+                  trailing: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.share_outlined),
+                  onTap: _busy ? null : () => _downloadReport(period: 'yearly'),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -199,6 +231,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   title: const Text('Notifications & Alerts'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsScreen())),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.settings_outlined),
+                  title: const Text('Notification & AI Privacy Settings'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPreferencesScreen())),
                 ),
               ],
             ),
@@ -234,6 +273,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   leading: const Icon(Icons.delete_forever_outlined, color: AppColors.expense),
                   title: const Text('Delete All My Financial Data', style: TextStyle(color: AppColors.expense)),
                   onTap: _deleteAllData,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.person_remove_outlined, color: AppColors.expense),
+                  title: const Text('Delete Account Permanently', style: TextStyle(color: AppColors.expense)),
+                  onTap: _deleteAccount,
                 ),
               ],
             ),
@@ -382,6 +427,131 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
                 ),
                 const SizedBox(height: 20),
                 FilledButton(onPressed: _saving ? null : _save, child: const Text('Save Financial Profile')),
+              ],
+            ),
+    );
+  }
+}
+
+class SettingsPreferencesScreen extends StatefulWidget {
+  const SettingsPreferencesScreen({super.key});
+
+  @override
+  State<SettingsPreferencesScreen> createState() => _SettingsPreferencesScreenState();
+}
+
+class _SettingsPreferencesScreenState extends State<SettingsPreferencesScreen> {
+  bool _loading = true;
+  bool _saving = false;
+  bool _notifEnabled = true;
+  bool _emi = true;
+  bool _fd = true;
+  bool _sip = true;
+  bool _goals = true;
+  bool _spending = true;
+  bool _emergency = true;
+  bool _aiConsent = false;
+  bool _aiTxnSummaries = false;
+  String _dateFormat = 'dd MMM yyyy';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await context.read<AuthController>().api.get('/settings') as Map<String, dynamic>;
+      if (mounted) {
+        setState(() {
+          _notifEnabled = res['notifications_enabled'] != false;
+          _emi = res['emi_reminders'] != false;
+          _fd = res['fd_maturity_reminders'] != false;
+          _sip = res['sip_reminders'] != false;
+          _goals = res['goal_reminders'] != false;
+          _spending = res['unusual_spending_alerts'] != false;
+          _emergency = res['emergency_fund_warnings'] != false;
+          _aiConsent = res['ai_data_consent'] == true;
+          _aiTxnSummaries = res['ai_include_transaction_summaries'] == true;
+          _dateFormat = res['date_format']?.toString() ?? 'dd MMM yyyy';
+        });
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await context.read<AuthController>().api.put('/settings', data: {
+        'notifications_enabled': _notifEnabled,
+        'emi_reminders': _emi,
+        'fd_maturity_reminders': _fd,
+        'sip_reminders': _sip,
+        'goal_reminders': _goals,
+        'unusual_spending_alerts': _spending,
+        'emergency_fund_warnings': _emergency,
+        'ai_data_consent': _aiConsent,
+        'ai_include_transaction_summaries': _aiTxnSummaries,
+        'date_format': _dateFormat,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings saved to cloud.')));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Preferences & Privacy')),
+      body: _loading
+          ? const LoadingSkeletonList()
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                SectionHeader(title: 'Notification Preferences'),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Enable Notifications'), value: _notifEnabled, onChanged: (v) => setState(() => _notifEnabled = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('EMI Payment Reminders'), value: _emi, onChanged: _notifEnabled ? (v) => setState(() => _emi = v) : null),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('FD Maturity Reminders'), value: _fd, onChanged: _notifEnabled ? (v) => setState(() => _fd = v) : null),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('SIP Contribution Reminders'), value: _sip, onChanged: _notifEnabled ? (v) => setState(() => _sip = v) : null),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Financial Goal Reminders'), value: _goals, onChanged: _notifEnabled ? (v) => setState(() => _goals = v) : null),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Unusual Spending Alerts'), value: _spending, onChanged: _notifEnabled ? (v) => setState(() => _spending = v) : null),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Emergency Fund Warnings'), value: _emergency, onChanged: _notifEnabled ? (v) => setState(() => _emergency = v) : null),
+                const Divider(height: 24),
+                SectionHeader(title: 'AI Privacy & Consent'),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Allow Gemini AI to read summarized balances'),
+                  subtitle: const Text('Only calculated financial summaries are sent server-side when enabled.'),
+                  value: _aiConsent,
+                  onChanged: (v) => setState(() => _aiConsent = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Include transaction summary context'),
+                  value: _aiTxnSummaries,
+                  onChanged: _aiConsent ? (v) => setState(() => _aiTxnSummaries = v) : null,
+                ),
+                const Divider(height: 24),
+                DropdownButtonFormField<String>(
+                  initialValue: _dateFormat,
+                  decoration: const InputDecoration(labelText: 'Preferred Date Format'),
+                  items: const [
+                    DropdownMenuItem(value: 'dd MMM yyyy', child: Text('22 Dec 2026')),
+                    DropdownMenuItem(value: 'dd/MM/yyyy', child: Text('22/12/2026')),
+                    DropdownMenuItem(value: 'yyyy-MM-dd', child: Text('2026-12-22')),
+                  ],
+                  onChanged: (v) => setState(() => _dateFormat = v!),
+                ),
+                const SizedBox(height: 20),
+                FilledButton(onPressed: _saving ? null : _save, child: const Text('Save Preferences')),
               ],
             ),
     );

@@ -365,16 +365,53 @@ async def mark_notification_read(
 
 @router.get("/reports/pdf", tags=["Reports"])
 async def generate_pdf_report(
+    period: str = Query(default="monthly", pattern=r"^(monthly|yearly)$"),
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
-    """Generate and download a real-time A4 PDF financial report."""
-    snapshot = compute_financial_snapshot(store, user.uid)
+    """Generate and download a real-time A4 PDF financial report (monthly or yearly)."""
+    cols, profile_doc = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["financial_accounts", "assets", "liabilities", "transactions", "financial_goals", "financial_scenarios"],
+        include_profile=True,
+    )
+    snapshot = compute_financial_snapshot(
+        store,
+        user.uid,
+        target_month=month,
+        preloaded=cols,
+        preloaded_profile=profile_doc,
+    )
+    txns = cols["transactions"]
+    # For yearly reports, aggregate cash flows across the target year
+    if period == "yearly":
+        year = snapshot["month"][:4]
+        yr_inc = sum(
+            int(t.get("amount_paise", 0))
+            for t in txns
+            if str(t.get("transaction_date", "")).startswith(year)
+            and t.get("transaction_type") in {"income", "refund"}
+        )
+        yr_exp = sum(
+            int(t.get("amount_paise", 0))
+            for t in txns
+            if str(t.get("transaction_date", "")).startswith(year)
+            and t.get("transaction_type") == "expense"
+        )
+        snapshot = {
+            **snapshot,
+            "month": f"{year} (Annual)",
+            "monthly_income": round(yr_inc / 100.0, 2),
+            "monthly_expenses": round(yr_exp / 100.0, 2),
+            "monthly_surplus": round((yr_inc - yr_exp) / 100.0, 2),
+        }
+
     accounts = list_accounts(store, user.uid)
     assets = list_assets(store, user.uid)
     liabilities = list_liabilities(store, user.uid)
-    txns = store.list_docs(user.uid, "transactions")
-    spending = analyze_spending(txns)
+    spending = analyze_spending(txns, include_anomalies=False)
     profile = snapshot.get("profile_estimates") or {}
     health = assess_financial_health(
         total_assets=snapshot["total_assets"],
@@ -386,7 +423,7 @@ async def generate_pdf_report(
         preferred_emergency_months=int(profile.get("preferred_emergency_months", 6)),
         expense_growth_pct=spending.get("expense_growth_pct"),
     )
-    scenarios = store.list_docs(user.uid, "financial_scenarios")
+    scenarios = cols["financial_scenarios"]
     pdf_bytes = generate_financial_report_pdf(
         user_email=user.email,
         snapshot=snapshot,
@@ -403,12 +440,13 @@ async def generate_pdf_report(
         report_id,
         {
             "id": report_id,
-            "report_type": "comprehensive_financial_summary",
-            "month": snapshot["month"],
+            "report_type": f"{period}_financial_summary",
+            "period": snapshot["month"],
             "byte_size": len(pdf_bytes),
         },
     )
-    filename = f"SpendWise_Report_{snapshot['month']}.pdf"
+    safe_label = snapshot["month"].replace(" ", "_").replace("(", "").replace(")", "")
+    filename = f"SpendWise_Report_{safe_label}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

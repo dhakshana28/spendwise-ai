@@ -352,6 +352,17 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
                   ),
                 ],
               ),
+              onTap: () async {
+                final changed = await showModalBottomSheet<bool>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => _AddAssetSheet(existing: a),
+                );
+                if (changed == true && mounted) {
+                  context.read<AuthController>().triggerRefresh();
+                  _load();
+                }
+              },
               onLongPress: () async {
                 final ok = await confirmDestructiveAction(
                   context,
@@ -406,6 +417,17 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
                 AppFormatters.inr(l['outstanding_balance'] as num?, decimals: false),
                 style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.expense),
               ),
+              onTap: () async {
+                final changed = await showModalBottomSheet<bool>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => _AddLiabilitySheet(existing: l),
+                );
+                if (changed == true && mounted) {
+                  context.read<AuthController>().triggerRefresh();
+                  _load();
+                }
+              },
               onLongPress: () async {
                 final ok = await confirmDestructiveAction(
                   context,
@@ -506,6 +528,63 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
     }
   }
 
+  Future<void> _editAccountDialog() async {
+    final bankCtrl = TextEditingController(text: _acc['bank_name'].toString());
+    final nickCtrl = TextEditingController(text: _acc['nickname'].toString());
+    var includeInPlan = _acc['include_in_planning'] != false;
+    var isPrimary = _acc['is_primary'] == true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Edit Account'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: bankCtrl, decoration: const InputDecoration(labelText: 'Bank / Wallet Name')),
+                const SizedBox(height: 10),
+                TextField(controller: nickCtrl, decoration: const InputDecoration(labelText: 'Nickname')),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Include in planning'),
+                  value: includeInPlan,
+                  onChanged: (v) => setDlgState(() => includeInPlan = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Primary account'),
+                  value: isPrimary,
+                  onChanged: (v) => setDlgState(() => isPrimary = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(84, 40)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && mounted) {
+      await context.read<AuthController>().api.patch('/accounts/${_acc['id']}', data: {
+        'bank_name': bankCtrl.text.trim(),
+        'nickname': nickCtrl.text.trim(),
+        'include_in_planning': includeInPlan,
+        'is_primary': isPrimary,
+      });
+      if (mounted) {
+        context.read<AuthController>().triggerRefresh();
+        _load();
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final balanced = _ledgerCheck?['is_balanced'] == true;
@@ -513,6 +592,11 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
       appBar: AppBar(
         title: Text(_acc['nickname'].toString()),
         actions: [
+          IconButton(
+            tooltip: 'Edit Account',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: _editAccountDialog,
+          ),
           IconButton(
             tooltip: 'Archive Account',
             icon: const Icon(Icons.archive_outlined),
@@ -830,7 +914,9 @@ class _AddAccountSheetState extends State<_AddAccountSheet> {
 }
 
 class _AddAssetSheet extends StatefulWidget {
-  const _AddAssetSheet();
+  const _AddAssetSheet({this.existing});
+
+  final Map<String, dynamic>? existing;
 
   @override
   State<_AddAssetSheet> createState() => _AddAssetSheetState();
@@ -847,6 +933,20 @@ class _AddAssetSheetState extends State<_AddAssetSheet> {
   bool _saving = false;
 
   @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    if (e != null) {
+      _nameCtrl.text = e['name'].toString();
+      _purchaseCtrl.text = (e['purchase_value'] ?? 0).toString();
+      _currentCtrl.text = (e['current_value'] ?? 0).toString();
+      _cat = e['category']?.toString() ?? 'fixed_deposit';
+      _liquid = e['is_liquid'] == true;
+      _lockIn = e['has_lock_in'] == true;
+    }
+  }
+
+  @override
   void dispose() {
     _nameCtrl.dispose();
     _purchaseCtrl.dispose();
@@ -858,14 +958,20 @@ class _AddAssetSheetState extends State<_AddAssetSheet> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      await context.read<AuthController>().api.post('/assets', data: {
+      final api = context.read<AuthController>().api;
+      final payload = {
         'name': _nameCtrl.text.trim(),
         'category': _cat,
         'purchase_value': double.parse(_purchaseCtrl.text.trim()),
         'current_value': double.parse(_currentCtrl.text.trim()),
         'is_liquid': _liquid,
         'has_lock_in': _lockIn,
-      });
+      };
+      if (widget.existing != null) {
+        await api.patch('/assets/${widget.existing!['id']}', data: payload);
+      } else {
+        await api.post('/assets', data: payload);
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
@@ -932,7 +1038,9 @@ class _AddAssetSheetState extends State<_AddAssetSheet> {
 }
 
 class _AddLiabilitySheet extends StatefulWidget {
-  const _AddLiabilitySheet();
+  const _AddLiabilitySheet({this.existing});
+
+  final Map<String, dynamic>? existing;
 
   @override
   State<_AddLiabilitySheet> createState() => _AddLiabilitySheetState();
@@ -948,6 +1056,19 @@ class _AddLiabilitySheetState extends State<_AddLiabilitySheet> {
   bool _saving = false;
 
   @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    if (e != null) {
+      _nameCtrl.text = e['name'].toString();
+      _balCtrl.text = (e['outstanding_balance'] ?? 0).toString();
+      _rateCtrl.text = (e['annual_interest_rate'] ?? 9.0).toString();
+      _emiCtrl.text = (e['monthly_emi'] ?? 0).toString();
+      _cat = e['category']?.toString() ?? 'personal_loan';
+    }
+  }
+
+  @override
   void dispose() {
     _nameCtrl.dispose();
     _balCtrl.dispose();
@@ -960,15 +1081,26 @@ class _AddLiabilitySheetState extends State<_AddLiabilitySheet> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
+      final api = context.read<AuthController>().api;
       final bal = double.parse(_balCtrl.text.trim());
-      await context.read<AuthController>().api.post('/liabilities', data: {
-        'name': _nameCtrl.text.trim(),
-        'category': _cat,
-        'original_principal': bal,
-        'outstanding_balance': bal,
-        'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
-        'monthly_emi': double.parse(_emiCtrl.text.trim()),
-      });
+      if (widget.existing != null) {
+        await api.patch('/liabilities/${widget.existing!['id']}', data: {
+          'name': _nameCtrl.text.trim(),
+          'category': _cat,
+          'outstanding_balance': bal,
+          'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
+          'monthly_emi': double.parse(_emiCtrl.text.trim()),
+        });
+      } else {
+        await api.post('/liabilities', data: {
+          'name': _nameCtrl.text.trim(),
+          'category': _cat,
+          'original_principal': bal,
+          'outstanding_balance': bal,
+          'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
+          'monthly_emi': double.parse(_emiCtrl.text.trim()),
+        });
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
