@@ -39,12 +39,17 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       _sending = true;
     });
     try {
-      final res = await context.read<AuthController>().api.post('/assistant/message', data: {
-        'message': text,
-        'conversation_id': _conversationId,
-        'include_financial_context': _shareContext,
-        'consent_confirmed': _shareContext,
-      }) as Map<String, dynamic>;
+      final res =
+          await context.read<AuthController>().api.post(
+                '/assistant/message',
+                data: {
+                  'message': text,
+                  'conversation_id': _conversationId,
+                  'include_financial_context': _shareContext,
+                  'consent_confirmed': _shareContext,
+                },
+              )
+              as Map<String, dynamic>;
       _conversationId = res['conversation_id']?.toString();
       if (mounted) {
         setState(() {
@@ -60,7 +65,11 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _messages.add({'role': 'assistant', 'text': 'Error: $e', 'isError': true});
+          _messages.add({
+            'role': 'assistant',
+            'text': 'Error: $e',
+            'isError': true,
+          });
           _sending = false;
         });
       }
@@ -73,11 +82,24 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       appBar: AppBar(
         title: const Text('AI Financial Assistant'),
         actions: [
-          Row(
-            children: [
-              const Text('Use My Data', style: TextStyle(fontSize: 12)),
-              Switch(value: _shareContext, onChanged: (v) => setState(() => _shareContext = v)),
-            ],
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Context',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                Switch(
+                  value: _shareContext,
+                  onChanged: (v) => setState(() => _shareContext = v),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -88,60 +110,173 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                 ? ListView(
                     padding: const EdgeInsets.all(20),
                     children: [
-                      const SizedBox(height: 16),
-                      const Icon(Icons.auto_awesome_rounded, size: 48, color: AppColors.primary),
+                      const SizedBox(height: 12),
+                      Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.primary.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 40,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       Text(
                         'Ask SpendWise AI',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 6),
-                      const Text(
-                        'All financial numbers come from verified backend calculation engines. When Gemini API is unconfigured, a deterministic calculation summary is returned.',
+                      Text(
+                        'All financial numbers come from verified backend calculation engines. Responses clearly indicate whether powered by Gemini AI or deterministic mode.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.mutedLight, fontSize: 13),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
                       ),
                       const SizedBox(height: 20),
-                      ..._prompts.map((p) => Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              title: Text(p, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                              trailing: const Icon(Icons.send_rounded, size: 18, color: AppColors.primary),
-                              onTap: () => _send(p),
+                      ..._prompts.map(
+                        (p) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            title: Text(
+                              p,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          )),
+                            trailing: Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            onTap: () => _send(p),
+                          ),
+                        ),
+                      ),
                     ],
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length,
+                    itemCount: _messages.length + (_sending ? 1 : 0),
                     itemBuilder: (_, i) {
+                      if (_sending && i == _messages.length) {
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).cardColor,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.outlineVariant,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                const Text(
+                                  'Analyzing verified figures...',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
                       final m = _messages[i];
                       final isUser = m['role'] == 'user';
+                      final isGemini = m['mode'] == 'gemini';
+                      final modeLabel = m['mode'] == null
+                          ? null
+                          : (isGemini
+                                ? 'Gemini AI'
+                                : 'Verified Calculation Mode');
+                      final scheme = Theme.of(context).colorScheme;
                       return Align(
-                        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+                        alignment: isUser
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
                         child: Container(
-                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.of(context).size.width * 0.86,
+                          ),
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: isUser ? AppColors.primary : Theme.of(context).cardColor,
+                            color: isUser
+                                ? AppColors.primary
+                                : Theme.of(context).cardColor,
                             borderRadius: BorderRadius.circular(16),
-                            border: isUser ? null : Border.all(color: AppColors.borderLight),
+                            border: isUser
+                                ? null
+                                : Border.all(color: scheme.outlineVariant),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 m['text'].toString(),
-                                style: TextStyle(color: isUser ? Colors.white : null, height: 1.4),
+                                style: TextStyle(
+                                  color: isUser
+                                      ? Colors.white
+                                      : scheme.onSurface,
+                                  height: 1.45,
+                                ),
                               ),
-                              if (m['mode'] != null) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Mode: ${m['mode']}',
-                                  style: const TextStyle(fontSize: 10.5, color: AppColors.mutedLight),
+                              if (modeLabel != null) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        (isGemini
+                                                ? AppColors.accent
+                                                : AppColors.info)
+                                            .withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    modeLabel,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isGemini
+                                          ? AppColors.accent
+                                          : AppColors.info,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ],
@@ -160,7 +295,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   Expanded(
                     child: TextField(
                       controller: _inputCtrl,
-                      decoration: const InputDecoration(hintText: 'Ask about loans, FD, SIP, SWP...'),
+                      decoration: const InputDecoration(
+                        hintText: 'Ask about loans, FD, SIP, SWP...',
+                      ),
                       onSubmitted: (_) => _send(),
                     ),
                   ),
@@ -168,7 +305,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   IconButton.filled(
                     onPressed: _sending ? null : _send,
                     icon: _sending
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
                         : const Icon(Icons.send_rounded),
                   ),
                 ],

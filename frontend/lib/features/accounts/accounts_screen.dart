@@ -15,7 +15,8 @@ class AccountsHubScreen extends StatefulWidget {
   State<AccountsHubScreen> createState() => _AccountsHubScreenState();
 }
 
-class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTickerProviderStateMixin {
+class _AccountsHubScreenState extends State<AccountsHubScreen>
+    with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 3, vsync: this);
   AuthController? _auth;
   List<Map<String, dynamic>> _accounts = [];
@@ -86,13 +87,19 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
 
   void _applyOverview(Map<String, dynamic> overview) {
     _accounts = List<Map<String, dynamic>>.from(
-      (overview['accounts'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      (overview['accounts'] as List? ?? []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
     );
     _assets = List<Map<String, dynamic>>.from(
-      (overview['assets'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      (overview['assets'] as List? ?? []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
     );
     _liabilities = List<Map<String, dynamic>>.from(
-      (overview['liabilities'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      (overview['liabilities'] as List? ?? []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
     );
   }
 
@@ -165,7 +172,9 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
                 : () async {
                     final ok = await Navigator.push<bool>(
                       context,
-                      MaterialPageRoute(builder: (_) => TransferScreen(accounts: _accounts)),
+                      MaterialPageRoute(
+                        builder: (_) => TransferScreen(accounts: _accounts),
+                      ),
                     );
                     if (ok == true) _load();
                   },
@@ -200,15 +209,15 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
       body: _loading
           ? const LoadingSkeletonList()
           : _error != null
-              ? ErrorBannerView(message: _error!, onRetry: () => _load())
-              : TabBarView(
-                  controller: _tabs,
-                  children: [
-                    _buildAccountsTab(),
-                    _buildAssetsTab(),
-                    _buildLiabilitiesTab(),
-                  ],
-                ),
+          ? ErrorBannerView(message: _error!, onRetry: () => _load())
+          : TabBarView(
+              controller: _tabs,
+              children: [
+                _buildAccountsTab(),
+                _buildAssetsTab(),
+                _buildLiabilitiesTab(),
+              ],
+            ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _onFabPressed(),
         icon: const Icon(Icons.add),
@@ -250,95 +259,206 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
       return EmptyStateView(
         icon: Icons.account_balance_outlined,
         title: 'No Accounts or Cash Wallets',
-        message: 'Add your savings accounts, salary accounts, or physical cash wallets to track consolidated balances accurately.',
+        message:
+            'Add your savings accounts, salary accounts, or physical cash wallets to track consolidated balances accurately.',
         actionLabel: 'Add First Account',
         onAction: _onFabPressed,
       );
     }
     final banks = _accounts.where((a) => a['is_wallet'] != true).toList();
     final wallets = _accounts.where((a) => a['is_wallet'] == true).toList();
-    final totalBank = banks.fold<double>(0, (s, a) => s + ((a['current_balance'] as num?) ?? 0).toDouble());
-    final totalCash = wallets.fold<double>(0, (s, a) => s + ((a['current_balance'] as num?) ?? 0).toDouble());
+    final totalBank = banks.fold<double>(
+      0,
+      (s, a) => s + ((a['current_balance'] as num?) ?? 0).toDouble(),
+    );
+    final totalCash = wallets.fold<double>(
+      0,
+      (s, a) => s + ((a['current_balance'] as num?) ?? 0).toDouble(),
+    );
+    final totalAvailable = totalBank + totalCash;
+    final totalAssetsOnly = _assets.fold<double>(
+      0,
+      (s, a) => s + ((a['current_value'] as num?) ?? 0).toDouble(),
+    );
+    final totalLiabilities = _liabilities.fold<double>(
+      0,
+      (s, l) => s + ((l['outstanding_balance'] as num?) ?? 0).toDouble(),
+    );
+    final netWorth = totalAvailable + totalAssetsOnly - totalLiabilities;
+
+    Widget accountCard(Map<String, dynamic> acc) {
+      final isWallet = acc['is_wallet'] == true;
+      final accent = isWallet ? AppColors.accent : AppColors.primary;
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        child: ListTile(
+          onTap: () async {
+            final changed = await Navigator.push<bool>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => AccountDetailsScreen(account: acc),
+              ),
+            );
+            if (changed == true) _load();
+          },
+          leading: CircleAvatar(
+            backgroundColor: accent.withValues(alpha: 0.14),
+            child: Icon(
+              isWallet ? Icons.wallet_rounded : Icons.account_balance_rounded,
+              color: accent,
+            ),
+          ),
+          title: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  acc['nickname'].toString(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (acc['is_primary'] == true) ...[
+                const SizedBox(width: 6),
+                const StatusPill(label: 'Primary', color: AppColors.primary),
+              ],
+            ],
+          ),
+          subtitle: Text(
+            '${acc['bank_name']} • ${acc['account_type']}${acc['masked_account_number'] != null ? ' • ${acc['masked_account_number']}' : ''}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12),
+          ),
+          trailing: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              AppFormatters.inr(
+                acc['current_balance'] as num?,
+                decimals: false,
+              ),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+          ),
+        ),
+      );
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: MetricCard(
-                  title: 'Consolidated Bank',
-                  value: AppFormatters.compactInr(totalBank),
-                  icon: Icons.account_balance_outlined,
-                ),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [AppColors.primary, AppColors.secondary],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: MetricCard(
-                  title: 'Cash Wallets',
-                  value: AppFormatters.compactInr(totalCash),
-                  icon: Icons.payments_outlined,
-                  color: AppColors.accent,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CONSOLIDATED AVAILABLE BALANCE',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: Colors.white.withValues(alpha: 0.78),
+                  ),
                 ),
+                const SizedBox(height: 6),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    AppFormatters.inr(totalAvailable),
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Net Worth (incl. assets & liabilities): ${AppFormatters.compactInr(netWorth)}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Colors.white.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          MetricGrid(
+            children: [
+              MetricCard(
+                title: 'Consolidated Bank',
+                value: AppFormatters.compactInr(totalBank),
+                subtitle: '${banks.length} bank account(s)',
+                icon: Icons.account_balance_outlined,
+              ),
+              MetricCard(
+                title: 'Cash Wallets',
+                value: AppFormatters.compactInr(totalCash),
+                subtitle: '${wallets.length} cash wallet(s)',
+                icon: Icons.payments_outlined,
+                color: AppColors.accent,
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (_accounts.length >= 2)
-            OutlinedButton.icon(
-              onPressed: () async {
-                final ok = await Navigator.push<bool>(
-                  context,
-                  MaterialPageRoute(builder: (_) => TransferScreen(accounts: _accounts)),
-                );
-                if (ok == true) _load();
-              },
-              icon: const Icon(Icons.swap_horiz_rounded),
-              label: const Text('Transfer Between Accounts / ATM Withdrawal'),
-            ),
-          const SizedBox(height: 14),
-          ..._accounts.map((acc) => Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  onTap: () async {
-                    final changed = await Navigator.push<bool>(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size(140, 44)),
+                onPressed: _onFabPressed,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Add Account'),
+              ),
+              if (_accounts.length >= 2)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(140, 44),
+                  ),
+                  onPressed: () async {
+                    final ok = await Navigator.push<bool>(
                       context,
-                      MaterialPageRoute(builder: (_) => AccountDetailsScreen(account: acc)),
-                    );
-                    if (changed == true) _load();
-                  },
-                  leading: CircleAvatar(
-                    backgroundColor: (acc['is_wallet'] == true ? AppColors.accent : AppColors.primary).withValues(alpha: 0.12),
-                    child: Icon(
-                      acc['is_wallet'] == true ? Icons.wallet_rounded : Icons.account_balance_rounded,
-                      color: acc['is_wallet'] == true ? AppColors.accent : AppColors.primary,
-                    ),
-                  ),
-                  title: Row(
-                    children: [
-                      Expanded(
-                        child: Text(acc['nickname'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      MaterialPageRoute(
+                        builder: (_) => TransferScreen(accounts: _accounts),
                       ),
-                      if (acc['is_primary'] == true) const StatusPill(label: 'Primary', color: AppColors.primary),
-                    ],
-                  ),
-                  subtitle: Text(
-                    '${acc['bank_name']} • ${acc['account_type']}${acc['masked_account_number'] != null ? ' • ${acc['masked_account_number']}' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  trailing: Text(
-                    AppFormatters.inr(acc['current_balance'] as num?, decimals: false),
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                  ),
+                    );
+                    if (ok == true) _load();
+                  },
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: const Text('Transfer'),
                 ),
-              )),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (banks.isNotEmpty) ...[
+            const SectionHeader(title: 'Bank Accounts'),
+            const SizedBox(height: 6),
+            ...banks.map(accountCard),
+          ],
+          if (wallets.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const SectionHeader(title: 'Cash-in-Hand Wallets'),
+            const SizedBox(height: 6),
+            ...wallets.map(accountCard),
+          ],
           const SizedBox(height: 8),
           const DisclaimerChip(
-            text: 'Balances are manually recorded / imported ledger totals — never labelled as live bank-verified balances.',
+            text:
+                'Balances are manually recorded / imported ledger totals — never labelled as live bank-verified balances.',
           ),
         ],
       ),
@@ -350,7 +470,8 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
       return EmptyStateView(
         icon: Icons.savings_outlined,
         title: 'No Investments or Assets',
-        message: 'Record FDs, RDs, mutual funds, stocks, gold, PPF, or property separately from bank balances.',
+        message:
+            'Record FDs, RDs, mutual funds, stocks, gold, PPF, or property separately from bank balances.',
         actionLabel: 'Add Asset',
         onAction: _onFabPressed,
       );
@@ -366,7 +487,10 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
           return Card(
             margin: const EdgeInsets.only(bottom: 10),
             child: ListTile(
-              title: Text(a['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+              title: Text(
+                a['name'].toString(),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
               subtitle: Text(
                 '${a['category']} • ${a['is_liquid'] == true && a['has_lock_in'] != true ? 'Liquid' : 'Restricted'}',
                 style: const TextStyle(fontSize: 12),
@@ -375,10 +499,19 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(AppFormatters.inr(a['current_value'] as num?, decimals: false), style: const TextStyle(fontWeight: FontWeight.w800)),
+                  Text(
+                    AppFormatters.inr(
+                      a['current_value'] as num?,
+                      decimals: false,
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
                   Text(
                     '${gain >= 0 ? '+' : ''}${AppFormatters.compactInr(gain)}',
-                    style: TextStyle(fontSize: 11.5, color: gain >= 0 ? AppColors.income : AppColors.expense),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: gain >= 0 ? AppColors.income : AppColors.expense,
+                    ),
                   ),
                 ],
               ),
@@ -400,7 +533,9 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
                   message: 'Remove "${a['name']}" from your portfolio?',
                 );
                 if (ok && mounted) {
-                  await context.read<AuthController>().api.delete('/assets/${a['id']}');
+                  await context.read<AuthController>().api.delete(
+                    '/assets/${a['id']}',
+                  );
                   if (mounted) {
                     context.read<AuthController>().triggerRefresh();
                     _load();
@@ -419,7 +554,8 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
       return EmptyStateView(
         icon: Icons.credit_score_outlined,
         title: 'No Liabilities Recorded',
-        message: 'Track home loans, car loans, personal loans, education loans, and credit card balances.',
+        message:
+            'Track home loans, car loans, personal loans, education loans, and credit card balances.',
         actionLabel: 'Add Liability',
         onAction: _onFabPressed,
       );
@@ -436,16 +572,28 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
             child: ListTile(
               leading: CircleAvatar(
                 backgroundColor: AppColors.expense.withValues(alpha: 0.12),
-                child: const Icon(Icons.money_off_rounded, color: AppColors.expense),
+                child: const Icon(
+                  Icons.money_off_rounded,
+                  color: AppColors.expense,
+                ),
               ),
-              title: Text(l['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+              title: Text(
+                l['name'].toString(),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
               subtitle: Text(
                 '${l['category']} • ${l['annual_interest_rate']}% • EMI ${AppFormatters.compactInr(l['monthly_emi'] as num?)}/mo',
                 style: const TextStyle(fontSize: 12),
               ),
               trailing: Text(
-                AppFormatters.inr(l['outstanding_balance'] as num?, decimals: false),
-                style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.expense),
+                AppFormatters.inr(
+                  l['outstanding_balance'] as num?,
+                  decimals: false,
+                ),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.expense,
+                ),
               ),
               onTap: () async {
                 final changed = await showModalBottomSheet<bool>(
@@ -465,7 +613,9 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
                   message: 'Remove "${l['name']}" from your liabilities?',
                 );
                 if (ok && mounted) {
-                  await context.read<AuthController>().api.delete('/liabilities/${l['id']}');
+                  await context.read<AuthController>().api.delete(
+                    '/liabilities/${l['id']}',
+                  );
                   if (mounted) {
                     context.read<AuthController>().triggerRefresh();
                     _load();
@@ -507,14 +657,19 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
       final api = context.read<AuthController>().api;
       final res = await Future.wait([
         api.get('/accounts/${_acc['id']}'),
-        api.get('/transactions', query: {'account_id': _acc['id'], 'page_size': 30}),
+        api.get(
+          '/transactions',
+          query: {'account_id': _acc['id'], 'page_size': 30},
+        ),
         api.get('/accounts/${_acc['id']}/ledger-check'),
       ]);
       if (mounted) {
         setState(() {
           _acc = Map<String, dynamic>.from(res[0] as Map);
           _txns = List<Map<String, dynamic>>.from(
-            ((res[1] as Map)['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+            ((res[1] as Map)['items'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
           );
           _ledgerCheck = Map<String, dynamic>.from(res[2] as Map);
           _loading = false;
@@ -526,7 +681,9 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
   }
 
   Future<void> _reconcileDialog() async {
-    final ctrl = TextEditingController(text: _acc['current_balance'].toString());
+    final ctrl = TextEditingController(
+      text: _acc['current_balance'].toString(),
+    );
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -534,10 +691,15 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
         content: TextField(
           controller: ctrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Actual Statement Balance (INR)'),
+          decoration: const InputDecoration(
+            labelText: 'Actual Statement Balance (INR)',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(96, 40)),
             onPressed: () => Navigator.pop(ctx, true),
@@ -549,7 +711,10 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
     if (confirmed == true && mounted) {
       final val = double.tryParse(ctrl.text.trim());
       if (val != null) {
-        await context.read<AuthController>().api.post('/accounts/${_acc['id']}/reconcile', data: {'actual_balance': val});
+        await context.read<AuthController>().api.post(
+          '/accounts/${_acc['id']}/reconcile',
+          data: {'actual_balance': val},
+        );
         if (mounted) {
           context.read<AuthController>().triggerRefresh();
           _load();
@@ -572,9 +737,17 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: bankCtrl, decoration: const InputDecoration(labelText: 'Bank / Wallet Name')),
+                TextField(
+                  controller: bankCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Bank / Wallet Name',
+                  ),
+                ),
                 const SizedBox(height: 10),
-                TextField(controller: nickCtrl, decoration: const InputDecoration(labelText: 'Nickname')),
+                TextField(
+                  controller: nickCtrl,
+                  decoration: const InputDecoration(labelText: 'Nickname'),
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Include in planning'),
@@ -591,7 +764,10 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
               style: FilledButton.styleFrom(minimumSize: const Size(84, 40)),
               onPressed: () => Navigator.pop(ctx, true),
@@ -602,12 +778,15 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
       ),
     );
     if (ok == true && mounted) {
-      await context.read<AuthController>().api.patch('/accounts/${_acc['id']}', data: {
-        'bank_name': bankCtrl.text.trim(),
-        'nickname': nickCtrl.text.trim(),
-        'include_in_planning': includeInPlan,
-        'is_primary': isPrimary,
-      });
+      await context.read<AuthController>().api.patch(
+        '/accounts/${_acc['id']}',
+        data: {
+          'bank_name': bankCtrl.text.trim(),
+          'nickname': nickCtrl.text.trim(),
+          'include_in_planning': includeInPlan,
+          'is_primary': isPrimary,
+        },
+      );
       if (mounted) {
         context.read<AuthController>().triggerRefresh();
         _load();
@@ -636,7 +815,8 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
               final ok = await confirmDestructiveAction(
                 context,
                 title: 'Archive Account',
-                message: 'Archive "${_acc['nickname']}"? It will be hidden from active totals.',
+                message:
+                    'Archive "${_acc['nickname']}"? It will be hidden from active totals.',
                 confirmLabel: 'Archive',
               );
               if (ok && mounted) {
@@ -658,7 +838,8 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                 MetricCard(
                   title: '${_acc['bank_name']} (${_acc['account_type']})',
                   value: AppFormatters.inr(_acc['current_balance'] as num?),
-                  subtitle: 'Opening: ${AppFormatters.inr(_acc['opening_balance'] as num?)} • Manually recorded',
+                  subtitle:
+                      'Opening: ${AppFormatters.inr(_acc['opening_balance'] as num?)} • Manually recorded',
                   icon: Icons.account_balance_wallet_outlined,
                 ),
                 const SizedBox(height: 10),
@@ -666,18 +847,30 @@ class _AccountDetailsScreenState extends State<AccountDetailsScreen> {
                   Card(
                     child: ListTile(
                       leading: Icon(
-                        balanced ? Icons.check_circle_outline : Icons.warning_amber_rounded,
+                        balanced
+                            ? Icons.check_circle_outline
+                            : Icons.warning_amber_rounded,
                         color: balanced ? AppColors.income : AppColors.warning,
                       ),
-                      title: Text(balanced ? 'Ledger Reconciled' : 'Discrepancy Detected'),
-                      subtitle: Text('Computed: ${AppFormatters.inr(_ledgerCheck!['reconciled_ledger_balance'] as num?)}'),
-                      trailing: TextButton(onPressed: _reconcileDialog, child: const Text('Reconcile')),
+                      title: Text(
+                        balanced ? 'Ledger Reconciled' : 'Discrepancy Detected',
+                      ),
+                      subtitle: Text(
+                        'Computed: ${AppFormatters.inr(_ledgerCheck!['reconciled_ledger_balance'] as num?)}',
+                      ),
+                      trailing: TextButton(
+                        onPressed: _reconcileDialog,
+                        child: const Text('Reconcile'),
+                      ),
                     ),
                   ),
                 const SizedBox(height: 14),
                 SectionHeader(title: 'Account Transactions'),
                 if (_txns.isEmpty)
-                  const Text('No transactions in this account yet.', style: TextStyle(color: AppColors.mutedLight))
+                  const Text(
+                    'No transactions in this account yet.',
+                    style: TextStyle(color: AppColors.mutedLight),
+                  )
                 else
                   ..._txns.map((t) => TransactionTile(txn: t)),
               ],
@@ -707,7 +900,9 @@ class _TransferScreenState extends State<TransferScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.accounts.isNotEmpty) _fromId = widget.accounts.first['id'].toString();
+    if (widget.accounts.isNotEmpty) {
+      _fromId = widget.accounts.first['id'].toString();
+    }
     if (widget.accounts.length > 1) _toId = widget.accounts[1]['id'].toString();
   }
 
@@ -723,32 +918,45 @@ class _TransferScreenState extends State<TransferScreen> {
     if (!_formKey.currentState!.validate()) return;
     if (_fromId == _toId) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Source and destination accounts must differ.')),
+        const SnackBar(
+          content: Text('Source and destination accounts must differ.'),
+        ),
       );
       return;
     }
     setState(() => _saving = true);
     try {
       final api = context.read<AuthController>().api;
-      await api.post('/transfers', data: {
-        'from_account_id': _fromId,
-        'to_account_id': _toId,
-        'amount': double.parse(_amountCtrl.text.trim().replaceAll(',', '')),
-        'transfer_date': AppFormatters.todayIso(),
-        'description': _descCtrl.text.trim(),
-        'reference': _refCtrl.text.trim().isEmpty ? null : _refCtrl.text.trim(),
-        'idempotency_key': DateTime.now().microsecondsSinceEpoch.toString(),
-      });
+      await api.post(
+        '/transfers',
+        data: {
+          'from_account_id': _fromId,
+          'to_account_id': _toId,
+          'amount': double.parse(_amountCtrl.text.trim().replaceAll(',', '')),
+          'transfer_date': AppFormatters.todayIso(),
+          'description': _descCtrl.text.trim(),
+          'reference': _refCtrl.text.trim().isEmpty
+              ? null
+              : _refCtrl.text.trim(),
+          'idempotency_key': DateTime.now().microsecondsSinceEpoch.toString(),
+        },
+      );
       if (mounted) {
         context.read<AuthController>().triggerRefresh();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Transfer recorded atomically. Total net worth unchanged.')),
+          const SnackBar(
+            content: Text(
+              'Transfer recorded atomically. Total net worth unchanged.',
+            ),
+          ),
         );
         Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -766,54 +974,80 @@ class _TransferScreenState extends State<TransferScreen> {
           child: Column(
             children: [
               const DisclaimerChip(
-                text: 'Internal transfers (including ATM cash withdrawals) move balances without recording income or expense.',
+                text:
+                    'Internal transfers (including ATM cash withdrawals) move balances without recording income or expense.',
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 initialValue: _fromId,
-                decoration: const InputDecoration(labelText: 'From Account / Wallet'),
+                decoration: const InputDecoration(
+                  labelText: 'From Account / Wallet',
+                ),
                 items: widget.accounts
-                    .map((a) => DropdownMenuItem(
-                          value: a['id'].toString(),
-                          child: Text('${a['nickname']} (${AppFormatters.compactInr(a['current_balance'] as num?)})'),
-                        ))
+                    .map(
+                      (a) => DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(
+                          '${a['nickname']} (${AppFormatters.compactInr(a['current_balance'] as num?)})',
+                        ),
+                      ),
+                    )
                     .toList(),
                 onChanged: (v) => setState(() => _fromId = v),
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: _toId,
-                decoration: const InputDecoration(labelText: 'To Account / Wallet'),
+                decoration: const InputDecoration(
+                  labelText: 'To Account / Wallet',
+                ),
                 items: widget.accounts
-                    .map((a) => DropdownMenuItem(
-                          value: a['id'].toString(),
-                          child: Text('${a['nickname']} (${AppFormatters.compactInr(a['current_balance'] as num?)})'),
-                        ))
+                    .map(
+                      (a) => DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(
+                          '${a['nickname']} (${AppFormatters.compactInr(a['current_balance'] as num?)})',
+                        ),
+                      ),
+                    )
                     .toList(),
                 onChanged: (v) => setState(() => _toId = v),
               ),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Amount (INR)', prefixText: '₹ '),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Amount (INR)',
+                  prefixText: '₹ ',
+                ),
                 validator: AppValidators.positiveAmount,
               ),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _descCtrl,
-                decoration: const InputDecoration(labelText: 'Description', hintText: 'e.g., ATM withdrawal'),
-                validator: (v) => AppValidators.requiredField(v, label: 'Description'),
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  hintText: 'e.g., ATM withdrawal',
+                ),
+                validator: (v) =>
+                    AppValidators.requiredField(v, label: 'Description'),
               ),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _refCtrl,
-                decoration: const InputDecoration(labelText: 'Reference / UTR (optional)'),
+                decoration: const InputDecoration(
+                  labelText: 'Reference / UTR (optional)',
+                ),
               ),
               const SizedBox(height: 22),
               FilledButton(
                 onPressed: _saving ? null : _submit,
-                child: _saving ? const CircularProgressIndicator(color: Colors.white) : const Text('Record Internal Transfer'),
+                child: _saving
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text('Record Internal Transfer'),
               ),
             ],
           ),
@@ -853,17 +1087,28 @@ class _AddAccountSheetState extends State<_AddAccountSheet> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      await context.read<AuthController>().api.post('/accounts', data: {
-        'bank_name': _bankCtrl.text.trim(),
-        'nickname': _nickCtrl.text.trim(),
-        'account_type': _type,
-        'account_number': _numCtrl.text.trim().isEmpty ? null : _numCtrl.text.trim(),
-        'opening_balance': double.parse(_balCtrl.text.trim().replaceAll(',', '')),
-        'is_primary': _primary,
-      });
+      await context.read<AuthController>().api.post(
+        '/accounts',
+        data: {
+          'bank_name': _bankCtrl.text.trim(),
+          'nickname': _nickCtrl.text.trim(),
+          'account_type': _type,
+          'account_number': _numCtrl.text.trim().isEmpty
+              ? null
+              : _numCtrl.text.trim(),
+          'opening_balance': double.parse(
+            _balCtrl.text.trim().replaceAll(',', ''),
+          ),
+          'is_primary': _primary,
+        },
+      );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -872,7 +1117,12 @@ class _AddAccountSheetState extends State<_AddAccountSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 20),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -880,49 +1130,90 @@ class _AddAccountSheetState extends State<_AddAccountSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Add Bank Account / Cash Wallet', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(
+                'Add Bank Account / Cash Wallet',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: _type,
                 decoration: const InputDecoration(labelText: 'Account Type'),
                 items: const [
-                  DropdownMenuItem(value: 'savings', child: Text('Savings Account')),
-                  DropdownMenuItem(value: 'salary', child: Text('Salary Account')),
-                  DropdownMenuItem(value: 'current', child: Text('Current Account')),
-                  DropdownMenuItem(value: 'cash_wallet', child: Text('Cash Wallet (Cash in Hand)')),
-                  DropdownMenuItem(value: 'overdraft', child: Text('Overdraft Account')),
+                  DropdownMenuItem(
+                    value: 'savings',
+                    child: Text('Savings Account'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'salary',
+                    child: Text('Salary Account'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'current',
+                    child: Text('Current Account'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'cash_wallet',
+                    child: Text('Cash Wallet (Cash in Hand)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'overdraft',
+                    child: Text('Overdraft Account'),
+                  ),
                 ],
                 onChanged: (v) {
                   setState(() {
                     _type = v!;
-                    if (_type == 'cash_wallet' && _bankCtrl.text.isEmpty) _bankCtrl.text = 'Physical Cash';
+                    if (_type == 'cash_wallet' && _bankCtrl.text.isEmpty) {
+                      _bankCtrl.text = 'Physical Cash';
+                    }
                   });
                 },
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _bankCtrl,
-                decoration: const InputDecoration(labelText: 'Bank / Wallet Provider', hintText: 'SBI, HDFC, Cash'),
-                validator: (v) => AppValidators.requiredField(v, label: 'Bank name'),
+                decoration: const InputDecoration(
+                  labelText: 'Bank / Wallet Provider',
+                  hintText: 'SBI, HDFC, Cash',
+                ),
+                validator: (v) =>
+                    AppValidators.requiredField(v, label: 'Bank name'),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _nickCtrl,
-                decoration: const InputDecoration(labelText: 'Nickname', hintText: 'e.g., SBI Salary'),
-                validator: (v) => AppValidators.requiredField(v, label: 'Nickname'),
+                decoration: const InputDecoration(
+                  labelText: 'Nickname',
+                  hintText: 'e.g., SBI Salary',
+                ),
+                validator: (v) =>
+                    AppValidators.requiredField(v, label: 'Nickname'),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _balCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Opening Balance (INR)', prefixText: '₹ '),
-                validator: (v) => AppValidators.nonNegativeAmount(v, label: 'Opening balance'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Opening Balance (INR)',
+                  prefixText: '₹ ',
+                ),
+                validator: (v) => AppValidators.nonNegativeAmount(
+                  v,
+                  label: 'Opening balance',
+                ),
               ),
               const SizedBox(height: 12),
               if (_type != 'cash_wallet')
                 TextFormField(
                   controller: _numCtrl,
-                  decoration: const InputDecoration(labelText: 'Account Number (optional, masked automatically)'),
+                  decoration: const InputDecoration(
+                    labelText:
+                        'Account Number (optional, masked automatically)',
+                  ),
                 ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -933,7 +1224,9 @@ class _AddAccountSheetState extends State<_AddAccountSheet> {
               const SizedBox(height: 10),
               FilledButton(
                 onPressed: _saving ? null : _save,
-                child: _saving ? const CircularProgressIndicator(color: Colors.white) : const Text('Save Account'),
+                child: _saving
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text('Save Account'),
               ),
             ],
           ),
@@ -1004,7 +1297,11 @@ class _AddAssetSheetState extends State<_AddAssetSheet> {
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1013,18 +1310,31 @@ class _AddAssetSheetState extends State<_AddAssetSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 20),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Add Asset / Investment', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(
+                'Add Asset / Investment',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(labelText: 'Asset Name', hintText: 'e.g., SBI 1-Yr FD'),
+                decoration: const InputDecoration(
+                  labelText: 'Asset Name',
+                  hintText: 'e.g., SBI 1-Yr FD',
+                ),
                 validator: (v) => AppValidators.requiredField(v, label: 'Name'),
               ),
               const SizedBox(height: 12),
@@ -1032,33 +1342,70 @@ class _AddAssetSheetState extends State<_AddAssetSheet> {
                 initialValue: _cat,
                 decoration: const InputDecoration(labelText: 'Category'),
                 items: const [
-                  DropdownMenuItem(value: 'fixed_deposit', child: Text('Fixed Deposit')),
-                  DropdownMenuItem(value: 'recurring_deposit', child: Text('Recurring Deposit')),
-                  DropdownMenuItem(value: 'mutual_fund', child: Text('Mutual Fund')),
+                  DropdownMenuItem(
+                    value: 'fixed_deposit',
+                    child: Text('Fixed Deposit'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'recurring_deposit',
+                    child: Text('Recurring Deposit'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'mutual_fund',
+                    child: Text('Mutual Fund'),
+                  ),
                   DropdownMenuItem(value: 'stocks', child: Text('Stocks')),
                   DropdownMenuItem(value: 'gold', child: Text('Gold')),
                   DropdownMenuItem(value: 'ppf', child: Text('PPF')),
-                  DropdownMenuItem(value: 'other_asset', child: Text('Other Asset')),
+                  DropdownMenuItem(
+                    value: 'other_asset',
+                    child: Text('Other Asset'),
+                  ),
                 ],
                 onChanged: (v) => setState(() => _cat = v!),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _purchaseCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Purchase Value (INR)', prefixText: '₹ '),
-                validator: (v) => AppValidators.nonNegativeAmount(v, label: 'Purchase value'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Purchase Value (INR)',
+                  prefixText: '₹ ',
+                ),
+                validator: (v) =>
+                    AppValidators.nonNegativeAmount(v, label: 'Purchase value'),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _currentCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Current Value (INR)', prefixText: '₹ '),
-                validator: (v) => AppValidators.nonNegativeAmount(v, label: 'Current value'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Current Value (INR)',
+                  prefixText: '₹ ',
+                ),
+                validator: (v) =>
+                    AppValidators.nonNegativeAmount(v, label: 'Current value'),
               ),
-              SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Liquid / Redeemable'), value: _liquid, onChanged: (v) => setState(() => _liquid = v)),
-              SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Has Lock-In Period'), value: _lockIn, onChanged: (v) => setState(() => _lockIn = v)),
-              FilledButton(onPressed: _saving ? null : _save, child: const Text('Save Asset')),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Liquid / Redeemable'),
+                value: _liquid,
+                onChanged: (v) => setState(() => _liquid = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Has Lock-In Period'),
+                value: _lockIn,
+                onChanged: (v) => setState(() => _lockIn = v),
+              ),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: const Text('Save Asset'),
+              ),
             ],
           ),
         ),
@@ -1114,26 +1461,36 @@ class _AddLiabilitySheetState extends State<_AddLiabilitySheet> {
       final api = context.read<AuthController>().api;
       final bal = double.parse(_balCtrl.text.trim());
       if (widget.existing != null) {
-        await api.patch('/liabilities/${widget.existing!['id']}', data: {
-          'name': _nameCtrl.text.trim(),
-          'category': _cat,
-          'outstanding_balance': bal,
-          'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
-          'monthly_emi': double.parse(_emiCtrl.text.trim()),
-        });
+        await api.patch(
+          '/liabilities/${widget.existing!['id']}',
+          data: {
+            'name': _nameCtrl.text.trim(),
+            'category': _cat,
+            'outstanding_balance': bal,
+            'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
+            'monthly_emi': double.parse(_emiCtrl.text.trim()),
+          },
+        );
       } else {
-        await api.post('/liabilities', data: {
-          'name': _nameCtrl.text.trim(),
-          'category': _cat,
-          'original_principal': bal,
-          'outstanding_balance': bal,
-          'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
-          'monthly_emi': double.parse(_emiCtrl.text.trim()),
-        });
+        await api.post(
+          '/liabilities',
+          data: {
+            'name': _nameCtrl.text.trim(),
+            'category': _cat,
+            'original_principal': bal,
+            'outstanding_balance': bal,
+            'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
+            'monthly_emi': double.parse(_emiCtrl.text.trim()),
+          },
+        );
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1142,14 +1499,24 @@ class _AddLiabilitySheetState extends State<_AddLiabilitySheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 20),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Add Liability / Loan', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(
+                'Add Liability / Loan',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _nameCtrl,
@@ -1161,38 +1528,75 @@ class _AddLiabilitySheetState extends State<_AddLiabilitySheet> {
                 initialValue: _cat,
                 decoration: const InputDecoration(labelText: 'Category'),
                 items: const [
-                  DropdownMenuItem(value: 'home_loan', child: Text('Home Loan')),
-                  DropdownMenuItem(value: 'vehicle_loan', child: Text('Vehicle Loan')),
-                  DropdownMenuItem(value: 'personal_loan', child: Text('Personal Loan')),
-                  DropdownMenuItem(value: 'education_loan', child: Text('Education Loan')),
-                  DropdownMenuItem(value: 'credit_card', child: Text('Credit Card')),
-                  DropdownMenuItem(value: 'other_debt', child: Text('Other Debt')),
+                  DropdownMenuItem(
+                    value: 'home_loan',
+                    child: Text('Home Loan'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'vehicle_loan',
+                    child: Text('Vehicle Loan'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'personal_loan',
+                    child: Text('Personal Loan'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'education_loan',
+                    child: Text('Education Loan'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'credit_card',
+                    child: Text('Credit Card'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'other_debt',
+                    child: Text('Other Debt'),
+                  ),
                 ],
                 onChanged: (v) => setState(() => _cat = v!),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _balCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Outstanding Balance (INR)', prefixText: '₹ '),
-                validator: (v) => AppValidators.nonNegativeAmount(v, label: 'Balance'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Outstanding Balance (INR)',
+                  prefixText: '₹ ',
+                ),
+                validator: (v) =>
+                    AppValidators.nonNegativeAmount(v, label: 'Balance'),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _rateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Annual Interest Rate (%)'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Annual Interest Rate (%)',
+                ),
                 validator: AppValidators.interestRate,
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _emiCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Monthly EMI (INR)', prefixText: '₹ '),
-                validator: (v) => AppValidators.nonNegativeAmount(v, label: 'EMI'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Monthly EMI (INR)',
+                  prefixText: '₹ ',
+                ),
+                validator: (v) =>
+                    AppValidators.nonNegativeAmount(v, label: 'EMI'),
               ),
               const SizedBox(height: 14),
-              FilledButton(onPressed: _saving ? null : _save, child: const Text('Save Liability')),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: const Text('Save Liability'),
+              ),
             ],
           ),
         ),
