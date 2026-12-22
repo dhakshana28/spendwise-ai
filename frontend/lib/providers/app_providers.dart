@@ -69,12 +69,16 @@ class AuthController extends ChangeNotifier {
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
   StreamSubscription<User?>? _authSub;
+  bool _disposed = false;
+  bool _authFlowInProgress = false;
 
   bool isInitialized = false;
   bool isAuthenticated = false;
   bool onboardingDone = false;
   bool emailVerified = true;
   bool isLoading = false;
+  bool pendingProfileSync = false;
+  String? profileSyncError;
   String? userId;
   String? email;
   String? displayName;
@@ -82,9 +86,17 @@ class AuthController extends ChangeNotifier {
 
   int refreshTick = 0;
 
+  static String _pendingProfileKey(String uid) => 'sw_pending_profile_name_$uid';
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   void triggerRefresh() {
     refreshTick++;
-    notifyListeners();
+    _safeNotify();
   }
 
   /// Fetches a valid Firebase ID token, optionally forcing refresh via Google Auth servers.
@@ -118,50 +130,106 @@ class AuthController extends ChangeNotifier {
 
     // Bind native Firebase Auth state listener for persistent login & logout sync.
     _authSub = _auth.authStateChanges().listen((user) async {
+      // Avoid racing mid-registration/sign-in while those methods manage state atomically.
+      if (_authFlowInProgress) return;
+
       if (user != null) {
+        final switchedUser = userId != null && userId != user.uid;
+        if (switchedUser) {
+          await UserDataCache.clearForUser(userId);
+        }
         isAuthenticated = true;
         userId = user.uid;
         email = user.email;
         displayName = user.displayName;
         emailVerified = true; // Allow immediate app usage; user can verify email in profile
-        await storage.write(key: AppConstants.keyUserId, value: user.uid);
-        if (user.email != null) {
-          await storage.write(key: AppConstants.keyUserEmail, value: user.email);
-        }
-        await getFreshIdToken(forceRefresh: false);
+        await Future.wait([
+          storage.write(key: AppConstants.keyUserId, value: user.uid),
+          if (user.email != null) storage.write(key: AppConstants.keyUserEmail, value: user.email),
+          getFreshIdToken(forceRefresh: false),
+        ]);
+        // Resume any pending idempotent backend profile sync left from a cold start / offline registration.
+        unawaited(_resumePendingProfileIfAny(user.uid, user.displayName));
       } else {
         isAuthenticated = false;
         userId = null;
         email = null;
         displayName = null;
-        await storage.delete(key: AppConstants.keyAuthToken);
-        await storage.delete(key: AppConstants.keyUserId);
-        await storage.delete(key: AppConstants.keyUserEmail);
+        pendingProfileSync = false;
+        profileSyncError = null;
+        await Future.wait([
+          storage.delete(key: AppConstants.keyAuthToken),
+          storage.delete(key: AppConstants.keyUserId),
+          storage.delete(key: AppConstants.keyUserEmail),
+        ]);
       }
       isInitialized = true;
-      notifyListeners();
+      _safeNotify();
     });
   }
 
   Future<void> _ensureUserDocument(User user, {String? fullName}) async {
     try {
       final ref = _firestore.collection('users').doc(user.uid);
-      final snap = await ref.get();
       final nowIso = DateTime.now().toUtc().toIso8601String();
-      if (!snap.exists) {
-        await ref.set({
-          'uid': user.uid,
-          'email': user.email ?? '',
-          'full_name': (fullName != null && fullName.isNotEmpty)
-              ? fullName
-              : (user.displayName ?? ''),
-          'created_at': nowIso,
-          'updated_at': nowIso,
-        });
-      }
+      final resolvedName = (fullName != null && fullName.isNotEmpty)
+          ? fullName
+          : (user.displayName ?? '');
+      // Single idempotent write (merge: true) avoids extra .get() round trip during registration.
+      await ref.set({
+        'uid': user.uid,
+        'email': user.email ?? '',
+        if (resolvedName.isNotEmpty) 'full_name': resolvedName,
+        'updated_at': nowIso,
+      }, SetOptions(merge: true));
     } catch (_) {
       // Backend also manages user-scoped subcollections using verified Firebase UID.
     }
+  }
+
+  Future<void> _resumePendingProfileIfAny(String uid, String? fallbackName) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final pendingName = sp.getString(_pendingProfileKey(uid));
+      if (pendingName == null || pendingName.isEmpty) return;
+      pendingProfileSync = true;
+      profileSyncError = null;
+      _safeNotify();
+      await _syncBackendProfile(uid: uid, fullName: pendingName.isNotEmpty ? pendingName : (fallbackName ?? ''));
+    } catch (_) {}
+  }
+
+  Future<void> _syncBackendProfile({required String uid, required String fullName}) async {
+    try {
+      await api.put('/profile', data: {
+        'full_name': fullName.trim().isNotEmpty ? fullName.trim() : 'SpendWise User',
+        'employment_type': 'salaried',
+      });
+      final sp = await SharedPreferences.getInstance();
+      await sp.remove(_pendingProfileKey(uid));
+      if (userId == uid) {
+        pendingProfileSync = false;
+        profileSyncError = null;
+        _safeNotify();
+      }
+    } catch (e) {
+      if (userId == uid) {
+        pendingProfileSync = true;
+        profileSyncError = e.toString();
+        _safeNotify();
+      }
+    }
+  }
+
+  /// Retries an incomplete idempotent backend profile sync without creating duplicate accounts.
+  Future<void> retryProfileSync() async {
+    final uid = userId;
+    if (uid == null || uid.isEmpty) return;
+    final sp = await SharedPreferences.getInstance();
+    final name = sp.getString(_pendingProfileKey(uid)) ?? displayName ?? '';
+    profileSyncError = null;
+    _safeNotify();
+    await _syncBackendProfile(uid: uid, fullName: name);
   }
 
   String _mapAuthException(FirebaseAuthException e) {
@@ -186,21 +254,34 @@ class AuthController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConstants.keyOnboardingDone, true);
     onboardingDone = true;
-    notifyListeners();
+    _safeNotify();
   }
 
-  /// Registers a new user directly in Firebase Authentication and initializes Firestore profile.
+  /// Registers a new user directly in Firebase Authentication and navigates to Home immediately.
+  ///
+  /// Performance & safety design:
+  /// - Prevents duplicate submissions while a registration request is already running.
+  /// - Suppresses premature `authStateChanges()` transitions until state is finalized.
+  /// - Parallelizes `updateDisplayName`, idempotent Firestore user doc merge, and ID token caching.
+  /// - Does NOT block Home navigation on `sendEmailVerification()` or backend `PUT /profile`
+  ///   (which can take 10–60s on a Render free-tier cold start). Both run idempotently in background
+  ///   and resume automatically on retry/restart if temporarily offline.
   Future<bool> registerWithEmailPassword({
     required String fullName,
     required String email,
     required String password,
   }) async {
+    if (isLoading || _authFlowInProgress) return false;
+    final cleanName = fullName.trim();
+    final cleanEmail = email.trim();
+
+    _authFlowInProgress = true;
     isLoading = true;
     error = null;
-    notifyListeners();
+    _safeNotify();
     try {
       final cred = await _auth.createUserWithEmailAndPassword(
-        email: email.trim(),
+        email: cleanEmail,
         password: password,
       );
       final user = cred.user;
@@ -208,58 +289,63 @@ class AuthController extends ChangeNotifier {
         throw ApiException(message: 'Registration completed without a user session. Please sign in.');
       }
 
-      await user.updateDisplayName(fullName.trim());
-      await _ensureUserDocument(user, fullName: fullName.trim());
+      // Parallelize independent Firebase essentials (reuses freshly minted token, no extra forceRefresh round trip).
+      final sp = await SharedPreferences.getInstance();
+      await Future.wait([
+        user.updateDisplayName(cleanName),
+        _ensureUserDocument(user, fullName: cleanName),
+        storage.write(key: AppConstants.keyUserId, value: user.uid),
+        if (user.email != null) storage.write(key: AppConstants.keyUserEmail, value: user.email),
+        getFreshIdToken(forceRefresh: false),
+        sp.setString(_pendingProfileKey(user.uid), cleanName),
+      ]);
 
-      // Force-mint a fresh verified Firebase ID token for the Render backend.
-      final freshToken = await user.getIdToken(true);
-      if (freshToken != null && freshToken.isNotEmpty) {
-        await storage.write(key: AppConstants.keyAuthToken, value: freshToken);
-      }
-
-      // Send verification email (best effort; non-blocking).
-      try {
-        await user.sendEmailVerification();
-      } catch (_) {}
-
-      // Save initial profile details on backend (Firestore under users/{uid}/financial_profile/main).
-      try {
-        await api.put('/profile', data: {
-          'full_name': fullName.trim(),
-          'employment_type': 'salaried',
-        });
-      } catch (_) {
-        // User can update profile later; account creation in Firebase already succeeded.
+      // Clear any cached data from a previous user before entering Home.
+      if (userId != null && userId != user.uid) {
+        await UserDataCache.clearForUser(userId);
       }
 
       userId = user.uid;
       this.email = user.email;
-      displayName = fullName.trim();
+      displayName = cleanName;
       isAuthenticated = true;
+      isInitialized = true;
+      pendingProfileSync = true;
+      profileSyncError = null;
       isLoading = false;
-      notifyListeners();
+      _authFlowInProgress = false;
+      _safeNotify();
+
+      // Non-blocking background tasks: never delay first-time Home screen navigation.
+      unawaited(user.sendEmailVerification().catchError((_) {}));
+      unawaited(_syncBackendProfile(uid: user.uid, fullName: cleanName));
       return true;
     } on FirebaseAuthException catch (e) {
       isLoading = false;
+      _authFlowInProgress = false;
       error = _mapAuthException(e);
-      notifyListeners();
+      _safeNotify();
       return false;
     } catch (e) {
       isLoading = false;
+      _authFlowInProgress = false;
       error = e.toString();
-      notifyListeners();
+      _safeNotify();
       return false;
     }
   }
 
-  /// Authenticates an existing user directly with Firebase Authentication and verifies against Render.
+  /// Authenticates an existing user directly with Firebase Authentication.
   Future<bool> signInWithEmailPassword({
     required String email,
     required String password,
   }) async {
+    if (isLoading || _authFlowInProgress) return false;
+
+    _authFlowInProgress = true;
     isLoading = true;
     error = null;
-    notifyListeners();
+    _safeNotify();
     try {
       final cred = await _auth.signInWithEmailAndPassword(
         email: email.trim(),
@@ -270,31 +356,41 @@ class AuthController extends ChangeNotifier {
         throw ApiException(message: 'Sign-in succeeded without a user session.');
       }
 
-      final freshToken = await user.getIdToken(true);
-      if (freshToken != null && freshToken.isNotEmpty) {
-        await storage.write(key: AppConstants.keyAuthToken, value: freshToken);
-      }
-      await _ensureUserDocument(user);
+      // Parallelize local session persistence & token caching (ApiClient auto-refreshes if ever 401).
+      await Future.wait([
+        storage.write(key: AppConstants.keyUserId, value: user.uid),
+        if (user.email != null) storage.write(key: AppConstants.keyUserEmail, value: user.email),
+        getFreshIdToken(forceRefresh: false),
+      ]);
 
-      // Verify Firebase ID token with Render FastAPI backend.
-      await api.get('/auth/me');
+      if (userId != null && userId != user.uid) {
+        await UserDataCache.clearForUser(userId);
+      }
 
       userId = user.uid;
       this.email = user.email;
       displayName = user.displayName;
       isAuthenticated = true;
+      isInitialized = true;
       isLoading = false;
-      notifyListeners();
+      _authFlowInProgress = false;
+      _safeNotify();
+
+      // Non-blocking background sync (Firestore user doc + pending profile retry if incomplete).
+      unawaited(_ensureUserDocument(user));
+      unawaited(_resumePendingProfileIfAny(user.uid, user.displayName));
       return true;
     } on FirebaseAuthException catch (e) {
       isLoading = false;
+      _authFlowInProgress = false;
       error = _mapAuthException(e);
-      notifyListeners();
+      _safeNotify();
       return false;
     } catch (e) {
       isLoading = false;
+      _authFlowInProgress = false;
       error = e.toString();
-      notifyListeners();
+      _safeNotify();
       return false;
     }
   }
@@ -313,12 +409,16 @@ class AuthController extends ChangeNotifier {
   Future<void> markEmailVerified() async {
     await _auth.currentUser?.reload();
     emailVerified = true;
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> signOut() async {
     final oldUid = userId;
     await _auth.signOut();
+    if (oldUid != null && oldUid.isNotEmpty) {
+      final sp = await SharedPreferences.getInstance();
+      await sp.remove(_pendingProfileKey(oldUid));
+    }
     await UserDataCache.clearForUser(oldUid);
     await UserDataCache.clearAll();
     await NotificationService.instance.clearForUser(oldUid);
@@ -328,15 +428,18 @@ class AuthController extends ChangeNotifier {
     await storage.delete(key: AppConstants.keyUserEmail);
     await storage.delete(key: AppConstants.keyEmailVerified);
     isAuthenticated = false;
+    pendingProfileSync = false;
+    profileSyncError = null;
     userId = null;
     email = null;
     displayName = null;
     error = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _authSub?.cancel();
     super.dispose();
   }

@@ -17,6 +17,7 @@ class AccountsHubScreen extends StatefulWidget {
 
 class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 3, vsync: this);
+  AuthController? _auth;
   List<Map<String, dynamic>> _accounts = [];
   List<Map<String, dynamic>> _assets = [];
   List<Map<String, dynamic>> _liabilities = [];
@@ -30,25 +31,53 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final (uid, tick) = context.select<AuthController, (String?, int)>(
-      (a) => (a.userId, a.refreshTick),
-    );
+    final nextAuth = context.read<AuthController>();
+    if (!identical(_auth, nextAuth)) {
+      _auth?.removeListener(_onAuthChanged);
+      _auth = nextAuth;
+      _auth!.addListener(_onAuthChanged);
+      _syncFromAuth(fromInit: true);
+    }
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    _syncFromAuth(fromInit: false);
+  }
+
+  void _syncFromAuth({required bool fromInit}) {
+    final auth = _auth;
+    if (auth == null) return;
+    final uid = auth.userId;
+    final tick = auth.refreshTick;
     if (uid != _lastUid) {
       _lastUid = uid;
       _lastTick = tick;
       final mem = UserDataCache.getMemory(uid, 'accounts_overview');
-      if (mem != null) {
-        _applyOverview(mem);
-        _hasCache = true;
-        _loading = false;
-      } else {
-        _accounts = [];
-        _assets = [];
-        _liabilities = [];
-        _hasCache = false;
-        _loading = true;
+      void applyState() {
+        if (mem != null) {
+          _applyOverview(mem);
+          _hasCache = true;
+          _loading = false;
+        } else {
+          _accounts = [];
+          _assets = [];
+          _liabilities = [];
+          _hasCache = false;
+          _loading = true;
+        }
+        _error = null;
       }
-      _hydrateAndRefresh(uid);
+
+      if (fromInit) {
+        applyState();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _lastUid == uid) _hydrateAndRefresh(uid);
+        });
+      } else {
+        setState(applyState);
+        _hydrateAndRefresh(uid);
+      }
     } else if (tick != _lastTick) {
       _lastTick = tick;
       _load(uid);
@@ -83,13 +112,14 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
 
   @override
   void dispose() {
+    _auth?.removeListener(_onAuthChanged);
     _tabs.dispose();
     super.dispose();
   }
 
   Future<void> _load([String? targetUid]) async {
     if (!mounted) return;
-    final auth = context.read<AuthController>();
+    final auth = _auth ?? context.read<AuthController>();
     final uid = targetUid ?? auth.userId;
     if (uid == null || uid.isEmpty) return;
     setState(() {

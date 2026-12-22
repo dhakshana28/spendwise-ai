@@ -218,15 +218,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    await context.read<AuthController>().signInWithEmailPassword(
-          email: _emailCtrl.text,
-          password: _passCtrl.text,
-        );
+    final auth = context.read<AuthController>();
+    if (auth.isLoading) return;
+    await auth.signInWithEmailPassword(
+      email: _emailCtrl.text,
+      password: _passCtrl.text,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthController>();
+    final (isLoading, authError) = context.select<AuthController, (bool, String?)>(
+      (a) => (a.isLoading, a.error),
+    );
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -283,7 +287,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: const Text('Forgot password?'),
                   ),
                 ),
-                if (auth.error != null) ...[
+                if (authError != null) ...[
                   const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -295,15 +299,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       children: [
                         const Icon(Icons.error_outline, color: AppColors.expense, size: 18),
                         const SizedBox(width: 8),
-                        Expanded(child: Text(auth.error!, style: const TextStyle(color: AppColors.expense, fontSize: 13))),
+                        Expanded(child: Text(authError, style: const TextStyle(color: AppColors.expense, fontSize: 13))),
                       ],
                     ),
                   ),
                 ],
                 const SizedBox(height: 20),
                 FilledButton(
-                  onPressed: auth.isLoading ? null : _submit,
-                  child: auth.isLoading
+                  onPressed: isLoading ? null : _submit,
+                  child: isLoading
                       ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                       : const Text('Sign In'),
                 ),
@@ -379,6 +383,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
   bool _obscure = true;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -390,21 +395,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     if (!_formKey.currentState!.validate()) return;
     final auth = context.read<AuthController>();
-    final ok = await auth.registerWithEmailPassword(
-      fullName: _nameCtrl.text.trim(),
-      email: _emailCtrl.text.trim(),
-      password: _passCtrl.text,
-    );
-    if (ok && mounted) {
-      Navigator.pop(context);
+    if (auth.isLoading) return;
+    setState(() => _submitting = true);
+    try {
+      final ok = await auth.registerWithEmailPassword(
+        fullName: _nameCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        password: _passCtrl.text,
+      );
+      if (ok && mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthController>();
+    final (isLoading, authError) = context.select<AuthController, (bool, String?)>(
+      (a) => (a.isLoading, a.error),
+    );
+    final busy = _submitting || isLoading;
     return Scaffold(
       appBar: AppBar(title: const Text('Create Account')),
       body: SingleChildScrollView(
@@ -446,14 +463,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 decoration: const InputDecoration(labelText: 'Confirm Password', prefixIcon: Icon(Icons.lock_reset_outlined)),
                 validator: (v) => v != _passCtrl.text ? 'Passwords do not match' : null,
               ),
-              if (auth.error != null) ...[
+              if (authError != null) ...[
                 const SizedBox(height: 12),
-                Text(auth.error!, style: const TextStyle(color: AppColors.expense)),
+                Text(authError, style: const TextStyle(color: AppColors.expense)),
               ],
               const SizedBox(height: 22),
               FilledButton(
-                onPressed: auth.isLoading ? null : _submit,
-                child: auth.isLoading
+                onPressed: busy ? null : _submit,
+                child: busy
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Text('Create Account'),
               ),

@@ -43,8 +43,9 @@ class ApiClient {
   final http.Client _client;
   IdTokenProvider? _tokenProvider;
   String _baseUrl;
+  final Map<String, Future<dynamic>> _inFlightGets = {};
 
-  static const Duration _requestTimeout = Duration(seconds: 65);
+  static const Duration _requestTimeout = Duration(seconds: 35);
   static const int _maxColdStartRetries = 2;
 
   String get currentBaseUrl => _baseUrl;
@@ -153,13 +154,24 @@ class ApiClient {
 
   Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
     final uri = await _buildUri(path, query);
-    return _exec(
+    final key = uri.toString();
+    final existing = _inFlightGets[key];
+    if (existing != null) {
+      return existing;
+    }
+    final future = _exec(
       (forceRefresh) async => _client
           .get(uri, headers: await _headers(jsonBody: false, forceRefreshToken: forceRefresh))
           .timeout(_requestTimeout),
       allowRetry: true,
       allowAuthRefresh: path != '/health',
     );
+    _inFlightGets[key] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlightGets.remove(key);
+    }
   }
 
   Future<List<int>> getBytes(String path) async {
@@ -327,8 +339,8 @@ class ApiClient {
       } on ApiException {
         rethrow;
       } on TimeoutException {
-        if (attempt < maxRetries) {
-          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+        if (allowRetry && attempt < 1) {
+          await Future<void>.delayed(const Duration(seconds: 2));
           continue;
         }
         throw ApiException(

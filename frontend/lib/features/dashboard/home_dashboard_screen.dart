@@ -20,6 +20,7 @@ class HomeDashboardScreen extends StatefulWidget {
 }
 
 class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
+  AuthController? _auth;
   Map<String, dynamic>? _data;
   bool _loading = true;
   bool _refreshing = false;
@@ -30,15 +31,49 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final (uid, tick) = context.select<AuthController, (String?, int)>(
-      (a) => (a.userId, a.refreshTick),
-    );
+    final nextAuth = context.read<AuthController>();
+    if (!identical(_auth, nextAuth)) {
+      _auth?.removeListener(_onAuthChanged);
+      _auth = nextAuth;
+      _auth!.addListener(_onAuthChanged);
+      _syncFromAuth(fromInit: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _auth?.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    _syncFromAuth(fromInit: false);
+  }
+
+  void _syncFromAuth({required bool fromInit}) {
+    final auth = _auth;
+    if (auth == null) return;
+    final uid = auth.userId;
+    final tick = auth.refreshTick;
     if (uid != _lastUid) {
       _lastUid = uid;
       _lastTick = tick;
-      _data = UserDataCache.getMemory(uid, 'dashboard');
-      _loading = _data == null;
-      _hydrateAndRefresh(uid);
+      final mem = UserDataCache.getMemory(uid, 'dashboard');
+      if (fromInit) {
+        _data = mem;
+        _loading = mem == null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _lastUid == uid) _hydrateAndRefresh(uid);
+        });
+      } else {
+        setState(() {
+          _data = mem;
+          _loading = mem == null;
+          _error = null;
+        });
+        _hydrateAndRefresh(uid);
+      }
     } else if (tick != _lastTick) {
       _lastTick = tick;
       _load(uid);
@@ -60,7 +95,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
 
   Future<void> _load([String? targetUid]) async {
     if (!mounted) return;
-    final auth = context.read<AuthController>();
+    final auth = _auth ?? context.read<AuthController>();
     final uid = targetUid ?? auth.userId;
     if (uid == null || uid.isEmpty) return;
     setState(() {
@@ -93,7 +128,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final email = context.select<AuthController, String?>((a) => a.email);
+    final (email, pendingSync, syncErr) = context.select<AuthController, (String?, bool, String?)>(
+      (a) => (a.email, a.pendingProfileSync, a.profileSyncError),
+    );
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -128,7 +165,24 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           ),
         ],
       ),
-      body: _buildBody(),
+      body: Column(
+        children: [
+          if (pendingSync && syncErr != null)
+            Material(
+              color: AppColors.warning.withValues(alpha: 0.12),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.cloud_sync_outlined, color: AppColors.warning, size: 20),
+                title: const Text('Profile sync pending (cloud server was unavailable).', style: TextStyle(fontSize: 12.5)),
+                trailing: TextButton(
+                  onPressed: () => context.read<AuthController>().retryProfileSync(),
+                  child: const Text('Retry'),
+                ),
+              ),
+            ),
+          Expanded(child: _buildBody()),
+        ],
+      ),
     );
   }
 

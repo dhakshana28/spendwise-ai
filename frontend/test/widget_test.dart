@@ -1,12 +1,194 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spendwise_ai/core/constants/app_constants.dart';
 import 'package:spendwise_ai/core/network/api_client.dart';
-import 'package:spendwise_ai/core/utils/user_data_cache.dart';
 import 'package:spendwise_ai/core/theme/app_theme.dart';
 import 'package:spendwise_ai/core/utils/formatters.dart';
+import 'package:spendwise_ai/core/utils/user_data_cache.dart';
 import 'package:spendwise_ai/core/validators/validators.dart';
+import 'package:spendwise_ai/features/accounts/accounts_screen.dart';
+import 'package:spendwise_ai/features/authentication/auth_screens.dart';
+import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
+import 'package:spendwise_ai/providers/app_providers.dart';
 import 'package:spendwise_ai/shared/widgets/common_widgets.dart';
+
+class _FakeSecureStorage extends FlutterSecureStorage {
+  final Map<String, String> _mem = {};
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => _mem[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (value == null) {
+      _mem.remove(key);
+    } else {
+      _mem[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => _mem.remove(key);
+}
+
+/// Test double implementing [AuthController] without touching real Firebase services.
+class _FakeAuthController extends ChangeNotifier implements AuthController {
+  _FakeAuthController({
+    required this.api,
+    this.userId,
+    this.email,
+    this.isAuthenticated = true,
+  });
+
+  @override
+  final ApiClient api;
+
+  @override
+  FlutterSecureStorage get storage => _FakeSecureStorage();
+
+  @override
+  bool isInitialized = true;
+  @override
+  bool isAuthenticated;
+  @override
+  bool onboardingDone = true;
+  @override
+  bool emailVerified = true;
+  @override
+  bool isLoading = false;
+  @override
+  bool pendingProfileSync = false;
+  @override
+  String? profileSyncError;
+  @override
+  String? userId;
+  @override
+  String? email;
+  @override
+  String? displayName;
+  @override
+  String? error;
+  @override
+  int refreshTick = 0;
+
+  int registerCalls = 0;
+  int retryProfileCalls = 0;
+
+  void switchUser(String? newUid, String? newEmail) {
+    userId = newUid;
+    email = newEmail;
+    notifyListeners();
+  }
+
+  @override
+  void triggerRefresh() {
+    refreshTick++;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> registerWithEmailPassword({
+    required String fullName,
+    required String email,
+    required String password,
+  }) async {
+    if (isLoading) return false;
+    registerCalls++;
+    isLoading = true;
+    notifyListeners();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    userId = 'uid_new_user';
+    this.email = email;
+    displayName = fullName;
+    isAuthenticated = true;
+    pendingProfileSync = true;
+    isLoading = false;
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<bool> signInWithEmailPassword({required String email, required String password}) async => true;
+
+  @override
+  Future<String?> getFreshIdToken({bool forceRefresh = false}) async => 'fake-token';
+
+  @override
+  Future<void> completeOnboarding() async {}
+
+  @override
+  Future<void> markEmailVerified() async {}
+
+  @override
+  Future<void> retryProfileSync() async {
+    retryProfileCalls++;
+    pendingProfileSync = false;
+    profileSyncError = null;
+    notifyListeners();
+  }
+
+  @override
+  Future<String?> sendPasswordReset(String email) async => null;
+
+  @override
+  Future<void> signOut() async {
+    await UserDataCache.clearForUser(userId);
+    isAuthenticated = false;
+    userId = null;
+    email = null;
+    notifyListeners();
+  }
+}
+
+ApiClient _buildMockApi({
+  required Map<String, Object?> Function(String path) responder,
+  void Function(String path)? onRequest,
+}) {
+  final mockHttp = MockClient((req) async {
+    onRequest?.call(req.url.path);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final body = responder(req.url.path);
+    return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json'});
+  });
+  return ApiClient(
+    secureStorage: _FakeSecureStorage(),
+    httpClient: mockHttp,
+    baseUrl: 'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
+    tokenProvider: ({bool forceRefresh = false}) async => 'mock-id-token',
+  );
+}
 
 void main() {
   group('AppFormatters', () {
@@ -151,6 +333,232 @@ void main() {
       );
       expect(find.text('Salary Credit'), findsOneWidget);
       expect(find.text('ATM Withdrawal'), findsOneWidget);
+    });
+  });
+
+  group('Provider lifecycle & registration regressions', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await UserDataCache.clearAll();
+    });
+
+    testWidgets('HomeDashboardScreen mounts without context.select assertion and shows empty state', (tester) async {
+      final requested = <String>[];
+      final api = _buildMockApi(
+        onRequest: (p) => requested.add(p),
+        responder: (_) => {
+          'snapshot': {
+            'has_accounts': false,
+            'net_worth': 0.0,
+            'liquid_funds': 0.0,
+            'total_investments': 0.0,
+            'total_liabilities': 0.0,
+            'consolidated_bank_balance': 0.0,
+            'cash_in_hand': 0.0,
+            'monthly_income': 0.0,
+            'monthly_expenses': 0.0,
+            'monthly_surplus': 0.0,
+            'account_count': 0,
+            'wallet_count': 0,
+            'month': '2026-12',
+          },
+          'financial_health': {'score': null, 'rating': 'Insufficient data'},
+          'spending_summary': {'monthly_trends': []},
+          'recent_transactions': [],
+          'insights': [],
+        },
+      );
+      final auth = _FakeAuthController(api: api, userId: 'uid_empty', email: 'empty@example.com');
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AuthController>.value(
+          value: auth,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: HomeDashboardScreen(onNavigateTab: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Zero Provider assertions & real empty-state guidance rendered
+      expect(tester.takeException(), isNull);
+      expect(find.text('Get Started with Real Data'), findsOneWidget);
+      expect(find.text('empty@example.com'), findsOneWidget);
+      expect(requested.where((p) => p.endsWith('/dashboard')).length, 1);
+
+      // Unrelated notifyListeners() must NOT trigger duplicate dashboard fetches
+      auth.pendingProfileSync = true;
+      auth.profileSyncError = 'Offline';
+      auth.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+      expect(requested.where((p) => p.endsWith('/dashboard')).length, 1);
+    });
+
+    testWidgets('AccountsHubScreen mounts without context.select assertion and calls /accounts/overview once', (tester) async {
+      final requested = <String>[];
+      final api = _buildMockApi(
+        onRequest: (p) => requested.add(p),
+        responder: (_) => {'accounts': [], 'assets': [], 'liabilities': []},
+      );
+      final auth = _FakeAuthController(api: api, userId: 'uid_acc', email: 'acc@example.com');
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AuthController>.value(
+          value: auth,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const AccountsHubScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(requested.where((p) => p.endsWith('/accounts/overview')).length, 1);
+    });
+
+    testWidgets('RegisterScreen prevents double-tap duplicate accounts and navigates cleanly to Home', (tester) async {
+      final api = _buildMockApi(
+        responder: (_) => {
+          'snapshot': {
+            'has_accounts': false,
+            'net_worth': 0.0,
+            'liquid_funds': 0.0,
+            'total_investments': 0.0,
+            'total_liabilities': 0.0,
+            'consolidated_bank_balance': 0.0,
+            'cash_in_hand': 0.0,
+            'monthly_income': 0.0,
+            'monthly_expenses': 0.0,
+            'monthly_surplus': 0.0,
+            'account_count': 0,
+            'wallet_count': 0,
+            'month': '2026-12',
+          },
+          'financial_health': {'score': null, 'rating': 'Insufficient data'},
+          'spending_summary': {'monthly_trends': []},
+          'recent_transactions': [],
+          'insights': [],
+        },
+      );
+      final auth = _FakeAuthController(api: api, isAuthenticated: false);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AuthController>.value(
+          value: auth,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Consumer<AuthController>(
+              builder: (_, a, _) => a.isAuthenticated
+                  ? HomeDashboardScreen(onNavigateTab: (_) {})
+                  : const RegisterScreen(),
+            ),
+          ),
+        ),
+      );
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'New User');
+      await tester.enterText(fields.at(1), 'newuser@example.com');
+      await tester.enterText(fields.at(2), 'StrongPass1!');
+      await tester.enterText(fields.at(3), 'StrongPass1!');
+
+      // Double-tap Create Account rapidly
+      final createBtn = find.widgetWithText(FilledButton, 'Create Account');
+      await tester.ensureVisible(createBtn);
+      await tester.tap(createBtn);
+      await tester.tap(createBtn, warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(auth.registerCalls, 1);
+      expect(find.text('Get Started with Real Data'), findsOneWidget);
+    });
+
+    test('ApiClient deduplicates simultaneous identical GET requests', () async {
+      var hits = 0;
+      final api = _buildMockApi(
+        onRequest: (_) => hits++,
+        responder: (_) => {'ok': true},
+      );
+      final results = await Future.wait([
+        api.get('/dashboard'),
+        api.get('/dashboard'),
+        api.get('/dashboard'),
+      ]);
+      expect(results.length, 3);
+      expect(hits, 1);
+    });
+
+    testWidgets('Switching users clears previous user data from HomeDashboardScreen', (tester) async {
+      await UserDataCache.put('uid_alice', 'dashboard', {
+        'snapshot': {
+          'has_accounts': true,
+          'net_worth': 500000.0,
+          'liquid_funds': 500000.0,
+          'total_investments': 0.0,
+          'total_liabilities': 0.0,
+          'consolidated_bank_balance': 500000.0,
+          'cash_in_hand': 0.0,
+          'monthly_income': 100000.0,
+          'monthly_expenses': 20000.0,
+          'monthly_surplus': 80000.0,
+          'account_count': 1,
+          'wallet_count': 0,
+          'month': '2026-12',
+        },
+        'financial_health': {'score': 90, 'rating': 'Strong'},
+        'spending_summary': {'monthly_trends': []},
+        'recent_transactions': [],
+        'insights': [],
+      });
+
+      final api = _buildMockApi(
+        responder: (_) => {
+          'snapshot': {
+            'has_accounts': false,
+            'net_worth': 0.0,
+            'liquid_funds': 0.0,
+            'total_investments': 0.0,
+            'total_liabilities': 0.0,
+            'consolidated_bank_balance': 0.0,
+            'cash_in_hand': 0.0,
+            'monthly_income': 0.0,
+            'monthly_expenses': 0.0,
+            'monthly_surplus': 0.0,
+            'account_count': 0,
+            'wallet_count': 0,
+            'month': '2026-12',
+          },
+          'financial_health': {'score': null, 'rating': 'Insufficient data'},
+          'spending_summary': {'monthly_trends': []},
+          'recent_transactions': [],
+          'insights': [],
+        },
+      );
+      final auth = _FakeAuthController(api: api, userId: 'uid_alice', email: 'alice@example.com');
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AuthController>.value(
+          value: auth,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: HomeDashboardScreen(onNavigateTab: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Bob: Alice's ₹5L net worth MUST disappear immediately
+      auth.switchUser('uid_bob', 'bob@example.com');
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('bob@example.com'), findsOneWidget);
+      expect(find.text('Get Started with Real Data'), findsOneWidget);
+      expect(find.textContaining('5,00,000'), findsNothing);
     });
   });
 }
