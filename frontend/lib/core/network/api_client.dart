@@ -33,11 +33,13 @@ class ApiClient {
     http.Client? httpClient,
     String? baseUrl,
     IdTokenProvider? tokenProvider,
-  })  : _storage = secureStorage,
-        _client = httpClient ?? http.Client(),
-        _tokenProvider = tokenProvider,
-        _baseUrl = (baseUrl ?? AppConstants.defaultApiBaseUrl)
-            .replaceAll(RegExp(r'/+$'), '');
+  }) : _storage = secureStorage,
+       _client = httpClient ?? http.Client(),
+       _tokenProvider = tokenProvider,
+       _baseUrl = (baseUrl ?? AppConstants.defaultApiBaseUrl).replaceAll(
+         RegExp(r'/+$'),
+         '',
+       );
 
   final FlutterSecureStorage _storage;
   final http.Client _client;
@@ -76,12 +78,15 @@ class ApiClient {
     final parsed = Uri.tryParse(cleaned);
     if (parsed == null || !parsed.hasScheme || !parsed.hasAuthority) {
       throw ApiException(
-        message: 'Enter a valid server URL starting with https:// (e.g. https://spendwise-ai-backend-o84l.onrender.com/api/v1).',
+        message:
+            'Enter a valid server URL starting with https:// (e.g. https://spendwise-ai-backend-o84l.onrender.com/api/v1).',
       );
     }
-    if (AppConstants.isProduction && AppConstants.isDeprecatedOrInvalidProdUrl(cleaned)) {
+    if (AppConstants.isProduction &&
+        AppConstants.isDeprecatedOrInvalidProdUrl(cleaned)) {
       throw ApiException(
-        message: 'Production builds require a valid public HTTPS backend URL (localhost and deprecated URLs are not allowed).',
+        message:
+            'Production builds require a valid public HTTPS backend URL (localhost and deprecated URLs are not allowed).',
       );
     }
     await _storage.write(key: AppConstants.keyApiBaseUrl, value: cleaned);
@@ -92,7 +97,8 @@ class ApiClient {
     final savedUrl = await _storage.read(key: AppConstants.keyApiBaseUrl);
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
       final normSaved = normalizeBaseUrl(savedUrl);
-      if (AppConstants.isProduction && AppConstants.isDeprecatedOrInvalidProdUrl(normSaved)) {
+      if (AppConstants.isProduction &&
+          AppConstants.isDeprecatedOrInvalidProdUrl(normSaved)) {
         await _storage.delete(key: AppConstants.keyApiBaseUrl);
         _baseUrl = normalizeBaseUrl(AppConstants.defaultApiBaseUrl);
       } else {
@@ -139,7 +145,9 @@ class ApiClient {
       token = await _storage.read(key: AppConstants.keyAuthToken);
     }
     // Never send stale local dev tokens in production.
-    if (token != null && token.isNotEmpty && !(AppConstants.isProduction && token.startsWith('dev:'))) {
+    if (token != null &&
+        token.isNotEmpty &&
+        !(AppConstants.isProduction && token.startsWith('dev:'))) {
       headers['Authorization'] = 'Bearer $token';
     }
     return headers;
@@ -161,7 +169,13 @@ class ApiClient {
     }
     final future = _exec(
       (forceRefresh) async => _client
-          .get(uri, headers: await _headers(jsonBody: false, forceRefreshToken: forceRefresh))
+          .get(
+            uri,
+            headers: await _headers(
+              jsonBody: false,
+              forceRefreshToken: forceRefresh,
+            ),
+          )
           .timeout(_requestTimeout),
       allowRetry: true,
       allowAuthRefresh: path != '/health',
@@ -180,14 +194,21 @@ class ApiClient {
     for (var attempt = 0; attempt <= _maxColdStartRetries; attempt++) {
       try {
         final res = await _client
-            .get(uri, headers: await _headers(jsonBody: false, forceRefreshToken: refreshedAuth))
+            .get(
+              uri,
+              headers: await _headers(
+                jsonBody: false,
+                forceRefreshToken: refreshedAuth,
+              ),
+            )
             .timeout(_requestTimeout);
         if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
         if (res.statusCode == 401 && !refreshedAuth && _tokenProvider != null) {
           refreshedAuth = true;
           continue;
         }
-        if (_isColdStartStatus(res.statusCode) && attempt < _maxColdStartRetries) {
+        if (_isColdStartStatus(res.statusCode) &&
+            attempt < _maxColdStartRetries) {
           await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
           continue;
         }
@@ -199,7 +220,8 @@ class ApiClient {
         }
         throw ApiException(
           code: 'timeout',
-          message: 'Cloud server took too long to respond (it may still be waking up). Please retry in a few seconds.',
+          message:
+              'Cloud server took too long to respond (it may still be waking up). Please retry in a few seconds.',
         );
       } on SocketException {
         throw _connectionError();
@@ -215,11 +237,48 @@ class ApiClient {
     final body = data == null ? null : jsonEncode(data);
     return _exec(
       (forceRefresh) async => _client
-          .post(uri, headers: await _headers(forceRefreshToken: forceRefresh), body: body)
+          .post(
+            uri,
+            headers: await _headers(forceRefreshToken: forceRefresh),
+            body: body,
+          )
           .timeout(_requestTimeout),
       allowRetry: false,
       allowAuthRefresh: true,
     );
+  }
+
+  Future<List<int>> postBytes(String path, {dynamic data}) async {
+    final uri = await _buildUri(path);
+    final body = data == null ? null : jsonEncode(data);
+    var refreshedAuth = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final res = await _client
+            .post(
+              uri,
+              headers: await _headers(forceRefreshToken: refreshedAuth),
+              body: body,
+            )
+            .timeout(_requestTimeout);
+        if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+        if (res.statusCode == 401 && !refreshedAuth && _tokenProvider != null) {
+          refreshedAuth = true;
+          continue;
+        }
+        throw _errorFromResponse(res);
+      } on SocketException {
+        throw _connectionError();
+      } on http.ClientException {
+        throw _connectionError();
+      } on TimeoutException {
+        throw ApiException(
+          code: 'timeout',
+          message: 'PDF generation timed out. Please retry.',
+        );
+      }
+    }
+    throw _connectionError();
   }
 
   Future<dynamic> put(String path, {dynamic data}) async {
@@ -227,7 +286,11 @@ class ApiClient {
     final body = data == null ? null : jsonEncode(data);
     return _exec(
       (forceRefresh) async => _client
-          .put(uri, headers: await _headers(forceRefreshToken: forceRefresh), body: body)
+          .put(
+            uri,
+            headers: await _headers(forceRefreshToken: forceRefresh),
+            body: body,
+          )
           .timeout(_requestTimeout),
       allowRetry: true,
       allowAuthRefresh: true,
@@ -239,7 +302,11 @@ class ApiClient {
     final body = data == null ? null : jsonEncode(data);
     return _exec(
       (forceRefresh) async => _client
-          .patch(uri, headers: await _headers(forceRefreshToken: forceRefresh), body: body)
+          .patch(
+            uri,
+            headers: await _headers(forceRefreshToken: forceRefresh),
+            body: body,
+          )
           .timeout(_requestTimeout),
       allowRetry: false,
       allowAuthRefresh: true,
@@ -250,7 +317,13 @@ class ApiClient {
     final uri = await _buildUri(path);
     return _exec(
       (forceRefresh) async => _client
-          .delete(uri, headers: await _headers(jsonBody: false, forceRefreshToken: forceRefresh))
+          .delete(
+            uri,
+            headers: await _headers(
+              jsonBody: false,
+              forceRefreshToken: forceRefresh,
+            ),
+          )
           .timeout(_requestTimeout),
       allowRetry: false,
       allowAuthRefresh: true,
@@ -269,15 +342,29 @@ class ApiClient {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final req = http.MultipartRequest('POST', uri);
-        req.headers.addAll(await _headers(jsonBody: false, forceRefreshToken: attempt > 0));
+        req.headers.addAll(
+          await _headers(jsonBody: false, forceRefreshToken: attempt > 0),
+        );
         req.fields['account_id'] = accountId;
-        if (bankFormat != null && bankFormat.isNotEmpty) req.fields['bank_format'] = bankFormat;
-        if (password != null && password.isNotEmpty) req.fields['password'] = password;
+        if (bankFormat != null && bankFormat.isNotEmpty) {
+          req.fields['bank_format'] = bankFormat;
+        }
+        if (password != null && password.isNotEmpty) {
+          req.fields['password'] = password;
+        }
         if (columnMapping != null && columnMapping.isNotEmpty) {
           req.fields['column_mapping_json'] = jsonEncode(columnMapping);
         }
-        req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: fileName));
-        final streamed = await _client.send(req).timeout(const Duration(seconds: 90));
+        req.files.add(
+          await http.MultipartFile.fromPath(
+            'file',
+            filePath,
+            filename: fileName,
+          ),
+        );
+        final streamed = await _client
+            .send(req)
+            .timeout(const Duration(seconds: 90));
         final res = await http.Response.fromStream(streamed);
         if (res.statusCode == 401 && attempt == 0 && _tokenProvider != null) {
           continue;
@@ -286,7 +373,8 @@ class ApiClient {
       } on TimeoutException {
         throw ApiException(
           code: 'timeout',
-          message: 'Statement processing timed out. If the server is waking up, retry in a moment.',
+          message:
+              'Statement processing timed out. If the server is waking up, retry in a moment.',
         );
       } on SocketException {
         throw _connectionError();
@@ -297,7 +385,8 @@ class ApiClient {
     throw _connectionError();
   }
 
-  bool _isColdStartStatus(int code) => code == 502 || code == 503 || code == 504;
+  bool _isColdStartStatus(int code) =>
+      code == 502 || code == 503 || code == 504;
 
   ApiException _connectionError() {
     if (AppConstants.isLocalhostUrl(_baseUrl)) {
@@ -326,7 +415,10 @@ class ApiClient {
       try {
         final res = await fn(didForceRefresh);
         // Automatically refresh expired Firebase ID token once on HTTP 401.
-        if (res.statusCode == 401 && allowAuthRefresh && !didForceRefresh && _tokenProvider != null) {
+        if (res.statusCode == 401 &&
+            allowAuthRefresh &&
+            !didForceRefresh &&
+            _tokenProvider != null) {
           didForceRefresh = true;
           final refreshedRes = await fn(true);
           return _decodeResponse(refreshedRes);
@@ -361,7 +453,9 @@ class ApiClient {
         }
         throw _connectionError();
       } on FormatException {
-        throw ApiException(message: 'Received an unexpected response format from server.');
+        throw ApiException(
+          message: 'Received an unexpected response format from server.',
+        );
       }
     }
     throw _connectionError();
@@ -388,21 +482,26 @@ class ApiClient {
           );
         }
         if (decoded['detail'] != null) {
-          return ApiException(message: decoded['detail'].toString(), statusCode: res.statusCode);
+          return ApiException(
+            message: decoded['detail'].toString(),
+            statusCode: res.statusCode,
+          );
         }
       }
     } catch (_) {}
     if (res.statusCode == 404) {
       final path = res.request?.url.toString() ?? _baseUrl;
       return ApiException(
-        message: 'Endpoint not found (404): $path. Verify the deployed backend is the SpendWise AI /api/v1 server.',
+        message:
+            'Endpoint not found (404): $path. Verify the deployed backend is the SpendWise AI /api/v1 server.',
         statusCode: 404,
         code: 'not_found',
       );
     }
     if (res.statusCode == 401) {
       return ApiException(
-        message: 'Session expired or invalid credentials. Please sign in again.',
+        message:
+            'Session expired or invalid credentials. Please sign in again.',
         statusCode: 401,
       );
     }
@@ -414,7 +513,8 @@ class ApiClient {
     }
     if (_isColdStartStatus(res.statusCode)) {
       return ApiException(
-        message: 'SpendWise cloud server is starting up. Please retry in a few seconds.',
+        message:
+            'SpendWise cloud server is starting up. Please retry in a few seconds.',
         statusCode: res.statusCode,
         code: 'cold_start',
       );

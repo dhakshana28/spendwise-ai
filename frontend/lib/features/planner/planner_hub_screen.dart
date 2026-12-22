@@ -7,6 +7,7 @@ import '../../core/validators/validators.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
+import 'smart_purchase_planner_screen.dart';
 
 class PlannerHubScreen extends StatelessWidget {
   const PlannerHubScreen({super.key});
@@ -58,13 +59,15 @@ class PlannerHubScreen extends StatelessWidget {
           const SectionHeader(title: 'Core Decision Engine'),
           const SizedBox(height: 6),
           Card(
-            margin: const EdgeInsets.only(bottom: 16),
+            margin: const EdgeInsets.only(bottom: 10),
             color: AppColors.primary,
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const OptimisationScreen()),
+                MaterialPageRoute(
+                  builder: (_) => const SmartPurchasePlannerScreen(),
+                ),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -77,7 +80,7 @@ class PlannerHubScreen extends StatelessWidget {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: const Icon(
-                        Icons.tune_rounded,
+                        Icons.auto_awesome_motion_rounded,
                         color: Colors.white,
                         size: 26,
                       ),
@@ -88,7 +91,7 @@ class PlannerHubScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Loan & Investment Optimiser',
+                            'Smart Purchase & Wealth Planner',
                             style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w800,
@@ -97,9 +100,9 @@ class PlannerHubScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            'Compare Max Down Payment, Loan+FD, Loan+SIP, Loan+SWP, Balanced & Prepayment under real constraints.',
+                            '7-step wizard comparing Strategies A–L, 11 loan types, Indian tax rules, break-even return, Pareto frontier & stress tests.',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.82),
+                              color: Colors.white.withValues(alpha: 0.85),
                               fontSize: 12.5,
                               height: 1.3,
                             ),
@@ -115,6 +118,13 @@ class PlannerHubScreen extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+          tile(
+            Icons.tune_rounded,
+            'Quick Strategy Optimiser (A–F)',
+            'Fast comparison of Down Payment, Loan+FD, Loan+SIP, Loan+SWP & Prepayment',
+            AppColors.accent,
+            const OptimisationScreen(),
           ),
           const SectionHeader(title: 'Calculators & Planning'),
           const SizedBox(height: 6),
