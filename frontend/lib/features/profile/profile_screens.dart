@@ -21,6 +21,7 @@ class NotificationsScreen extends StatefulWidget {
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   List<Map<String, dynamic>> _items = [];
+  int _scheduledCount = 0;
   bool _loading = true;
   String? _error;
 
@@ -40,20 +41,45 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final results = await Future.wait([
         auth.api.get('/notifications'),
         auth.api.get('/settings'),
+        auth.api.get('/accounts/overview'),
+        auth.api.get('/goals'),
+        auth.api.get('/transactions?page_size=100'),
       ]);
       final res = results[0] as Map<String, dynamic>;
       final prefs = results[1] as Map<String, dynamic>?;
+      final overview = results[2] as Map<String, dynamic>;
+      final goalsRaw = results[3] as List? ?? [];
+      final txResp = results[4] as Map<String, dynamic>;
+
       final parsed = List<Map<String, dynamic>>.from(
         (res['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
       );
+      final liabilities = List<Map<String, dynamic>>.from(
+        (overview['liabilities'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      );
+      final goals = List<Map<String, dynamic>>.from(
+        goalsRaw.map((e) => Map<String, dynamic>.from(e as Map)),
+      );
+      final txList = List<Map<String, dynamic>>.from(
+        (txResp['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      ).where((t) => t['is_recurring'] == true).toList();
+
       await NotificationService.instance.dispatchAlerts(
         uid: auth.userId,
         alerts: parsed,
         prefs: prefs,
       );
+      final schedCount = await NotificationService.instance.syncScheduledReminders(
+        uid: auth.userId,
+        liabilities: liabilities,
+        recurringTransactions: txList,
+        goals: goals,
+        prefs: prefs,
+      );
       if (mounted) {
         setState(() {
           _items = parsed;
+          _scheduledCount = schedCount;
           _loading = false;
         });
       }
@@ -75,37 +101,44 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ? const LoadingSkeletonList()
           : _error != null
               ? ErrorBannerView(message: _error!, onRetry: _load)
-              : _items.isEmpty
+              : _items.isEmpty && _scheduledCount == 0
                   ? const EmptyStateView(
                       icon: Icons.notifications_none_rounded,
                       title: 'All Caught Up',
-                      message: 'Alerts are generated dynamically from your real EMIs, maturities, cash flow, and emergency fund status.',
+                      message: 'Alerts and scheduled reminders are generated dynamically from your real EMIs, recurring bills, goals, maturities, and emergency fund status.',
                     )
-                  : ListView.builder(
+                  : ListView(
                       padding: const EdgeInsets.all(16),
-                      itemCount: _items.length,
-                      itemBuilder: (_, i) {
-                        final n = _items[i];
-                        final sev = n['severity']?.toString();
-                        final color = sev == 'critical' ? AppColors.expense : (sev == 'warning' ? AppColors.warning : AppColors.info);
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          child: ListTile(
-                            leading: Icon(Icons.notifications_active_outlined, color: color),
-                            title: Text(n['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
-                            subtitle: Text(n['message'].toString()),
-                            trailing: n['is_read'] == true
-                                ? const Icon(Icons.done_all, size: 18, color: AppColors.mutedLight)
-                                : TextButton(
-                                    onPressed: () async {
-                                      await context.read<AuthController>().api.post('/notifications/${n['id']}/read');
-                                      _load();
-                                    },
-                                    child: const Text('Mark read'),
-                                  ),
+                      children: [
+                        if (_scheduledCount > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: DisclaimerChip(
+                              text: '$_scheduledCount scheduled Android reminder(s) synced for your EMIs, recurring payments, and goal target dates (persists across device reboot).',
+                            ),
                           ),
-                        );
-                      },
+                        ..._items.map((n) {
+                          final sev = n['severity']?.toString();
+                          final color = sev == 'critical' ? AppColors.expense : (sev == 'warning' ? AppColors.warning : AppColors.info);
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: ListTile(
+                              leading: Icon(Icons.notifications_active_outlined, color: color),
+                              title: Text(n['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                              subtitle: Text(n['message'].toString()),
+                              trailing: n['is_read'] == true
+                                  ? const Icon(Icons.done_all, size: 18, color: AppColors.mutedLight)
+                                  : TextButton(
+                                      onPressed: () async {
+                                        await context.read<AuthController>().api.post('/notifications/${n['id']}/read');
+                                        _load();
+                                      },
+                                      child: const Text('Mark read'),
+                                    ),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
     );
   }

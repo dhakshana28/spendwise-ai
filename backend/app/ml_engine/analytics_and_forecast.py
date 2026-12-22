@@ -15,8 +15,10 @@ from typing import Any
 
 import numpy as np
 from sklearn.ensemble import IsolationForest, RandomForestRegressor
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from app.utils.dates import add_months, month_key, parse_date_flexible
 from app.utils.money import paise_to_float, round_inr
@@ -337,13 +339,13 @@ def forecast_expenses(
         ma_rmse = float(root_mean_squared_error(y_test, ma_preds))
         model_comparison.append({"model": "Moving Average Baseline", "mae": round(ma_mae, 2), "rmse": round(ma_rmse, 2)})
 
-        # 2. Linear Regression
-        lr = LinearRegression()
+        # 2. Regularized Linear Regression (Ridge with scaling prevents small-sample collinear blowup)
+        lr = make_pipeline(StandardScaler(), Ridge(alpha=5.0))
         lr.fit(x_train, y_train)
         lr_preds = np.maximum(0.0, lr.predict(x_test))
         lr_mae = float(mean_absolute_error(y_test, lr_preds))
         lr_rmse = float(root_mean_squared_error(y_test, lr_preds))
-        model_comparison.append({"model": "Linear Regression", "mae": round(lr_mae, 2), "rmse": round(lr_rmse, 2)})
+        model_comparison.append({"model": "Ridge Linear Regression", "mae": round(lr_mae, 2), "rmse": round(lr_rmse, 2)})
 
         # 3. Random Forest Regression
         rf = RandomForestRegressor(n_estimators=80, max_depth=4, random_state=42)
@@ -358,8 +360,8 @@ def forecast_expenses(
         selected_model = best["model"]
         best_rmse = best["rmse"]
 
-        if selected_model == "Linear Regression":
-            final_model = LinearRegression().fit(x_arr, y_arr)
+        if selected_model == "Ridge Linear Regression":
+            final_model = make_pipeline(StandardScaler(), Ridge(alpha=5.0)).fit(x_arr, y_arr)
         elif selected_model == "Random Forest Regression":
             final_model = RandomForestRegressor(n_estimators=80, max_depth=4, random_state=42).fit(x_arr, y_arr)
         else:

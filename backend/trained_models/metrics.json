@@ -1,8 +1,9 @@
 {
-  "model_type": "FeatureUnion(word+char TF-IDF) + SGD_LogLoss",
-  "selected_classifier": "SGD_LogLoss",
-  "training_corpus_size": 488,
-  "deduplicated_from": 488,
+  "model_type": "FeatureUnion(word+char TF-IDF) + LogisticRegression",
+  "selected_classifier": "LogisticRegression",
+  "training_corpus_size": 553,
+  "deduplicated_from": 556,
+  "unseen_benchmark_size": 60,
   "classes": [
     "Business",
     "Education",
@@ -20,38 +21,48 @@
     "Subscriptions",
     "Transport"
   ],
-  "holdout_accuracy": 0.7869,
-  "holdout_weighted_f1": 0.7847,
-  "cv_5fold_mean_f1": 0.8281,
-  "cv_5fold_std_f1": 0.0288,
+  "holdout_accuracy": 0.8058,
+  "holdout_weighted_f1": 0.8056,
+  "unseen_accuracy": 0.95,
+  "unseen_weighted_f1": 0.946,
+  "cv_5fold_mean_f1": 0.8497,
+  "cv_5fold_std_f1": 0.0203,
   "model_comparison": [
     {
+      "model": "LogisticRegression",
+      "holdout_accuracy": 0.8058,
+      "holdout_weighted_f1": 0.8056,
+      "unseen_accuracy": 0.95,
+      "unseen_weighted_f1": 0.946,
+      "cv_5fold_mean_f1": 0.8497,
+      "cv_5fold_std_f1": 0.0203
+    },
+    {
       "model": "SGD_LogLoss",
-      "holdout_accuracy": 0.7869,
-      "holdout_weighted_f1": 0.7847,
-      "cv_5fold_mean_f1": 0.8281,
-      "cv_5fold_std_f1": 0.0288
+      "holdout_accuracy": 0.8201,
+      "holdout_weighted_f1": 0.8178,
+      "unseen_accuracy": 0.95,
+      "unseen_weighted_f1": 0.946,
+      "cv_5fold_mean_f1": 0.8478,
+      "cv_5fold_std_f1": 0.0168
     },
     {
       "model": "CalibratedLinearSVC",
-      "holdout_accuracy": 0.8033,
-      "holdout_weighted_f1": 0.8049,
-      "cv_5fold_mean_f1": 0.8267,
-      "cv_5fold_std_f1": 0.0316
-    },
-    {
-      "model": "LogisticRegression",
-      "holdout_accuracy": 0.7787,
-      "holdout_weighted_f1": 0.7774,
-      "cv_5fold_mean_f1": 0.8163,
-      "cv_5fold_std_f1": 0.0323
+      "holdout_accuracy": 0.8273,
+      "holdout_weighted_f1": 0.825,
+      "unseen_accuracy": 0.95,
+      "unseen_weighted_f1": 0.946,
+      "cv_5fold_mean_f1": 0.8338,
+      "cv_5fold_std_f1": 0.0241
     },
     {
       "model": "ComplementNB",
-      "holdout_accuracy": 0.8033,
-      "holdout_weighted_f1": 0.8063,
-      "cv_5fold_mean_f1": 0.7972,
-      "cv_5fold_std_f1": 0.0146
+      "holdout_accuracy": 0.8129,
+      "holdout_weighted_f1": 0.809,
+      "unseen_accuracy": 0.95,
+      "unseen_weighted_f1": 0.946,
+      "cv_5fold_mean_f1": 0.8278,
+      "cv_5fold_std_f1": 0.017
     }
   ],
   "confidence_policy": {
@@ -62,107 +73,107 @@
   "corpus_note": "Trained on deduplicated Indian banking narration templates strictly for ML categoriser training & evaluation; NOT real user financial data. Real-world accuracy depends on unseen merchant strings.",
   "classification_report": {
     "Business": {
-      "precision": 0.6666666666666666,
+      "precision": 0.5,
       "recall": 0.75,
-      "f1-score": 0.7058823529411765,
+      "f1-score": 0.6,
       "support": 8.0
     },
     "Education": {
-      "precision": 0.625,
-      "recall": 0.7142857142857143,
-      "f1-score": 0.6666666666666666,
-      "support": 7.0
+      "precision": 0.9,
+      "recall": 0.9,
+      "f1-score": 0.9,
+      "support": 10.0
     },
     "Electricity": {
-      "precision": 0.9,
+      "precision": 1.0,
       "recall": 1.0,
-      "f1-score": 0.9473684210526315,
-      "support": 9.0
+      "f1-score": 1.0,
+      "support": 8.0
     },
     "Entertainment": {
-      "precision": 0.8,
-      "recall": 0.5714285714285714,
-      "f1-score": 0.6666666666666666,
-      "support": 7.0
-    },
-    "Food": {
       "precision": 0.75,
       "recall": 0.9,
       "f1-score": 0.8181818181818182,
       "support": 10.0
     },
+    "Food": {
+      "precision": 0.8,
+      "recall": 0.7272727272727273,
+      "f1-score": 0.7619047619047619,
+      "support": 11.0
+    },
     "Freelancing": {
-      "precision": 0.625,
-      "recall": 0.625,
+      "precision": 0.8333333333333334,
+      "recall": 0.5,
       "f1-score": 0.625,
-      "support": 8.0
+      "support": 10.0
     },
     "Healthcare": {
-      "precision": 0.7142857142857143,
-      "recall": 0.5555555555555556,
-      "f1-score": 0.625,
-      "support": 9.0
+      "precision": 0.8888888888888888,
+      "recall": 0.7272727272727273,
+      "f1-score": 0.8,
+      "support": 11.0
     },
     "Insurance": {
+      "precision": 0.8333333333333334,
+      "recall": 0.7142857142857143,
+      "f1-score": 0.7692307692307693,
+      "support": 7.0
+    },
+    "Interest income": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 7.0
+    },
+    "Rent": {
+      "precision": 0.9,
+      "recall": 1.0,
+      "f1-score": 0.9473684210526315,
+      "support": 9.0
+    },
+    "Rental income": {
+      "precision": 0.875,
+      "recall": 0.875,
+      "f1-score": 0.875,
+      "support": 8.0
+    },
+    "Salary": {
+      "precision": 0.8888888888888888,
+      "recall": 0.8888888888888888,
+      "f1-score": 0.8888888888888888,
+      "support": 9.0
+    },
+    "Shopping": {
+      "precision": 0.5384615384615384,
+      "recall": 0.7,
+      "f1-score": 0.6086956521739131,
+      "support": 10.0
+    },
+    "Subscriptions": {
       "precision": 0.8888888888888888,
       "recall": 1.0,
       "f1-score": 0.9411764705882353,
       "support": 8.0
     },
-    "Interest income": {
-      "precision": 1.0,
-      "recall": 0.8571428571428571,
-      "f1-score": 0.9230769230769231,
-      "support": 7.0
-    },
-    "Rent": {
-      "precision": 0.6666666666666666,
-      "recall": 0.5714285714285714,
-      "f1-score": 0.6153846153846154,
-      "support": 7.0
-    },
-    "Rental income": {
-      "precision": 0.5555555555555556,
-      "recall": 0.8333333333333334,
-      "f1-score": 0.6666666666666666,
-      "support": 6.0
-    },
-    "Salary": {
-      "precision": 1.0,
-      "recall": 1.0,
-      "f1-score": 1.0,
-      "support": 9.0
-    },
-    "Shopping": {
-      "precision": 0.7777777777777778,
-      "recall": 0.7,
-      "f1-score": 0.7368421052631579,
-      "support": 10.0
-    },
-    "Subscriptions": {
-      "precision": 1.0,
-      "recall": 1.0,
-      "f1-score": 1.0,
-      "support": 8.0
-    },
     "Transport": {
-      "precision": 0.8571428571428571,
-      "recall": 0.6666666666666666,
-      "f1-score": 0.75,
-      "support": 9.0
+      "precision": 0.8,
+      "recall": 0.6153846153846154,
+      "f1-score": 0.6956521739130435,
+      "support": 13.0
     },
-    "accuracy": 0.7868852459016393,
+    "accuracy": 0.8057553956834532,
     "macro avg": {
-      "precision": 0.7884656084656086,
-      "recall": 0.7829894179894179,
-      "f1-score": 0.7791941804325705,
-      "support": 122.0
+      "precision": 0.8264529914529916,
+      "recall": 0.8198736448736449,
+      "f1-score": 0.8154065970622708,
+      "support": 139.0
     },
     "weighted avg": {
-      "precision": 0.7945908144678635,
-      "recall": 0.7868852459016393,
-      "f1-score": 0.7846769648747772,
-      "support": 122.0
+      "precision": 0.8218717333825247,
+      "recall": 0.8057553956834532,
+      "f1-score": 0.8056370380156418,
+      "support": 139.0
     }
   }
 }

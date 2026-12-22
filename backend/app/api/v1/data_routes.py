@@ -424,6 +424,101 @@ async def parse_statement(
     return {**import_doc, "transactions": enriched}
 
 
+class ParseOcrTextRequest(BaseModel):
+    account_id: str
+    filename: str = "scanned_statement"
+    raw_text: str = Field(min_length=1, max_length=250_000)
+    page_count: int = Field(default=1, ge=1, le=50)
+    bank_format: str | None = None
+    ocr_engine: str = "google_mlkit_on_device"
+
+
+@router.post("/statements/parse-text", tags=["Statements"])
+async def parse_ocr_statement_text(
+    payload: ParseOcrTextRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    """Parse OCR text extracted on-device (Google ML Kit) through the standard pipeline.
+
+    Keeps OCR completely off Render's 512 MB free-tier memory while reusing exact
+    deduplication, ML categorisation, transfer detection & balance reconciliation.
+    """
+    from app.document_processing.statement_parser import (
+        _extract_lines_to_transactions,
+        _reconcile_balances,
+    )
+
+    ledger_service.get_account(store, user.uid, payload.account_id)
+    warnings: list[str] = [
+        f"Extracted on-device using {payload.ocr_engine}; please review dates, amounts, and categories carefully before importing."
+    ]
+    lines = payload.raw_text.splitlines()
+    raw_rows = _extract_lines_to_transactions(lines, payload.account_id, warnings)
+    opening_bal, closing_bal, reconciled = _reconcile_balances(raw_rows, warnings)
+
+    existing_txns = store.list_docs(user.uid, "transactions")
+    existing_fps = {
+        fingerprint_transaction(
+            t.get("account_id", ""),
+            t.get("transaction_date", ""),
+            int(t.get("amount_paise", 0)),
+            t.get("direction", "debit"),
+            t.get("description", ""),
+            t.get("reference") or "",
+        )
+        for t in existing_txns
+        if t.get("account_id") == payload.account_id
+    }
+
+    cat = get_categorizer()
+    enriched: list[dict[str, Any]] = []
+    seen_in_file: set[str] = set()
+    dup_count = 0
+    for row in raw_rows:
+        fp = row["fingerprint"]
+        is_dup = fp in existing_fps or fp in seen_in_file
+        seen_in_file.add(fp)
+        if is_dup:
+            dup_count += 1
+        pred = cat.predict(row["description"], row["transaction_type"])
+        enriched.append({
+            **row,
+            "account_id": payload.account_id,
+            "is_duplicate": is_dup,
+            "selected_for_import": not is_dup,
+            "suggested_category": pred["category"],
+            "category_confidence": pred["confidence"],
+            "category_source": pred["source"],
+            "needs_manual_review": pred.get("needs_review", False),
+            "is_essential": pred["is_essential"],
+        })
+
+    transfer_hints = detect_possible_internal_transfers(enriched, existing_txns)
+    import_id = new_id("imp")
+    import_doc = {
+        "id": import_id,
+        "account_id": payload.account_id,
+        "filename": payload.filename,
+        "bank_format": payload.bank_format or "on_device_ocr",
+        "is_scanned": True,
+        "ocr_engine": payload.ocr_engine,
+        "page_count": payload.page_count,
+        "extracted_count": len(enriched),
+        "duplicate_count": dup_count,
+        "opening_balance": opening_bal,
+        "closing_balance": closing_bal,
+        "reconciled": reconciled,
+        "requires_manual_mapping": False,
+        "detected_columns": None,
+        "warnings": warnings,
+        "transfer_hints": transfer_hints,
+        "status": "pending_review",
+    }
+    store.set_doc(user.uid, "statement_imports", import_id, import_doc)
+    return {**import_doc, "transactions": enriched}
+
+
 class ImportRow(BaseModel):
     transaction_date: str
     description: str

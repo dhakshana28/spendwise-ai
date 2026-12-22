@@ -229,3 +229,36 @@ def test_unseen_categorization_feedback_and_large_amounts(client):
         json={"purchase_amount": 500_000, "down_payment": 600_000, "annual_interest_rate": 9.0, "tenure_months": 60},
     )
     assert bad_loan.status_code == 422
+
+
+def test_on_device_ocr_parse_text_endpoint(client):
+    acc = client.post(
+        "/api/v1/accounts",
+        headers=ALICE,
+        json={"bank_name": "SBI", "nickname": "OCR Bank", "account_type": "savings", "opening_balance": 20000},
+    ).json()
+    ocr_text = "\n".join([
+        "Txn Date   Description                  Debit       Credit      Balance",
+        "01/06/2026 SALARY CREDIT INFOSYS        50,000.00 Cr            70,000.00",
+        "03/06/2026 SWIGGY ORDER BANGALORE        1,200.00 Dr            68,800.00",
+        "05/06/2026 BESCOM ELECTRICITY BILL       1,800.00 Dr            67,000.00",
+    ])
+    res = client.post(
+        "/api/v1/statements/parse-text",
+        headers=ALICE,
+        json={
+            "account_id": acc["id"],
+            "filename": "scan_2pages.pdf",
+            "raw_text": ocr_text,
+            "page_count": 2,
+            "bank_format": "sbi",
+            "ocr_engine": "google_mlkit_on_device_pdf",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["is_scanned"] is True
+    assert body["ocr_engine"] == "google_mlkit_on_device_pdf"
+    assert body["page_count"] == 2
+    assert body["extracted_count"] == 3
+    assert body["reconciled"] is True

@@ -537,6 +537,154 @@ TRAINING_SAMPLES: list[tuple[str, str]] = [
     ("ECONOMIC TIMES PRIME SUB", "Subscriptions"),
     ("CULT FIT ELITE MEMBERSHIP", "Subscriptions"),
     ("DUOLINGO SUPER ANNUAL", "Subscriptions"),
+    # --- Additional diverse Indian bank / UPI / POS / NACH narrations ---
+    ("UPI/DR/4281930/PVR INOX CINEMA TICKETS", "Entertainment"),
+    ("POS 4321XX9012 BOOKMYSHOW MULTIPLEX", "Entertainment"),
+    ("IMAGICA THEME PARK ONLINE BOOKING", "Entertainment"),
+    ("FUNZONE ARCADE GAMING CARD RECHARGE", "Entertainment"),
+    ("CONCERT PASS INSIDER.IN PAYTM", "Entertainment"),
+    ("PLAYSTATION STORE DIGITAL GAME BUY", "Entertainment"),
+    ("STEAM GAMES WALLET TOPUP INDIA", "Entertainment"),
+    ("CRICKET MATCH STADIUM TICKET BOOKING", "Entertainment"),
+    ("CLUB LOUNGE NIGHT OUT BILL POS", "Entertainment"),
+    ("BOWLING ALLEY WEEKEND ENTERTAINMENT", "Entertainment"),
+    ("UPI/DR/892104/APOLLO CLINIC CONSULT", "Healthcare"),
+    ("POS 5120XX3312 MEDPLUS PHARMACY", "Healthcare"),
+    ("1MG ONLINE MEDICINE ORDER UPI", "Healthcare"),
+    ("PHARMEASY DIAGNOSTIC LAB PACKAGE", "Healthcare"),
+    ("NETMEDS PRESCRIPTION REFILL DR", "Healthcare"),
+    ("THYROCARE FULL BODY CHECKUP", "Healthcare"),
+    ("DR LAL PATHLABS BLOOD TEST", "Healthcare"),
+    ("FORTIS HOSPITAL OPD BILL PAYMENT", "Healthcare"),
+    ("MANIPAL HOSPITAL PHARMACY POS", "Healthcare"),
+    ("DENTAL CARE CLINIC ROOT CANAL FEE", "Healthcare"),
+    ("OPTICALS LENSKART EYEGLASSES ORDER", "Healthcare"),
+    ("UPI/DR/554120/HOUSE RENT LANDLORD", "Rent"),
+    ("IMPS DR MONTHLY FLAT RENT OWNER", "Rent"),
+    ("NEFT DR HOUSE RENT 3BHK APARTMENT", "Rent"),
+    ("NOBROKER PAY RENT TO OWNER UPI", "Rent"),
+    ("CRED RENTPAY APARTMENT LEASE DR", "Rent"),
+    ("SOCIETY MAINTENANCE AND RENT CHQ", "Rent"),
+    ("HOSTEL PG ACCOMMODATION MONTHLY RENT", "Rent"),
+    ("RENT TRANSFER BANGALORE FLAT", "Rent"),
+    ("SECURITY DEPOSIT TOPUP LANDLORD", "Rent"),
+    ("HOUSING RENT CHEQUE CLEARED", "Rent"),
+    ("UPI/DR/771290/UBER AUTO RIDE TRIP", "Transport"),
+    ("OLA CABS DAILY COMMUTE PAYMENT", "Transport"),
+    ("RAPIDO BIKE TAXI RIDE UPI DR", "Transport"),
+    ("NAMMA YATRI AUTO FARE BANGALORE", "Transport"),
+    ("DELHI METRO SMART CARD RECHARGE", "Transport"),
+    ("BMRCL METRO PASS TOPUP UPI", "Transport"),
+    ("IRCTC TRAIN TICKET BOOKING ONLINE", "Transport"),
+    ("REDBUS VOLVO INTERCITY TICKET", "Transport"),
+    ("INDIGO AIRLINES FLIGHT BOOKING", "Transport"),
+    ("FASTAG TOLL PLAZA RECHARGE NHAI", "Transport"),
+    ("HPCL PETROL PUMP FUEL POS DR", "Transport"),
+    ("INDIAN OIL DIESEL FILL STATION", "Transport"),
+    ("BPCL PETROL BUNK CARD PAYMENT", "Transport"),
+    ("UPI/DR/661090/SCHOOL TUITION TERM", "Education"),
+    ("COLLEGE SEMESTER EXAM FEE ONLINE", "Education"),
+    ("UNIVERSITY LIBRARY AND LAB FEE", "Education"),
+    ("COURSERA ONLINE CERTIFICATION COURSE", "Education"),
+    ("UDEMY COURSE PURCHASE CARD DR", "Education"),
+    ("UNACADEMY PLUS EXAM PREP FEE", "Education"),
+    ("BYJUS TUITION CLASSES INSTALLMENT", "Education"),
+    ("ALLEN COACHING CENTRE FEE NEFT", "Education"),
+    ("BRITISH COUNCIL IELTS EXAM FEE", "Education"),
+    ("TEXTBOOKS STATIONERY BOOKSTORE POS", "Education"),
+    ("NEFT CR FREELANCE UI PROJECT INV", "Freelancing"),
+    ("IMPS CR CONSULTANCY BILLING SETTLE", "Freelancing"),
+    ("UPI CR SIDE GIG GRAPHIC DESIGN", "Freelancing"),
+    ("WIRE CR REMOTE DEV CONTRACT PAY", "Freelancing"),
+    ("STRIPE EXPRESS CONTRACTOR PAYOUT", "Freelancing"),
+    ("RAZORPAY LINK FREELANCE FEE CR", "Freelancing"),
+    ("CLIENT ADVISORY HONORARIUM NEFT", "Freelancing"),
+    ("COPYWRITING ASSIGNMENT PAYMENT CR", "Freelancing"),
+    ("NEFT CR RENT FROM TENANT SHOP 2", "Rental income"),
+    ("UPI CR PG ROOM TENANT MONTHLY", "Rental income"),
+    ("IMPS CR COMMERCIAL LEASE DEPOSIT", "Rental income"),
+    ("HOUSE PROPERTY TENANT RENT RECEIPT", "Rental income"),
+    ("OFFICE UNIT LEASE RENTAL CR", "Rental income"),
+    ("SHOP RENT COLLECTED NEFT CREDIT", "Rental income"),
+]
+
+# Strictly held-out unseen realistic Indian bank narrations (NEVER used in training).
+UNSEEN_EVAL_SAMPLES: list[tuple[str, str]] = [
+    # Salary
+    ("NEFT/SBIN/20260601/HEXAWARE TECH PAYROLL", "Salary"),
+    ("ACH-CR-MINDTREE MONTHLY REMUNERATION", "Salary"),
+    ("SAL CREDIT BY MPASIS CORPORATION", "Salary"),
+    ("EMPLOYER MONTHLY WAGES NEFT CR", "Salary"),
+    # Business
+    ("IMPS/P2A/CLIENT INV 9082 WHOLESALE", "Business"),
+    ("PAYTM FOR BIZ DAILY QR SETTLEMENT", "Business"),
+    ("RTGS CR DEALERSHIP TRADE RECEIVABLES", "Business"),
+    ("AMAZON IN SELLER PAYOUT BATCH 44", "Business"),
+    # Freelancing
+    ("PAYONEER CONTRACT DEV MILESTONE CR", "Freelancing"),
+    ("UPI/CR/WEB REDESIGN GIG FEE", "Freelancing"),
+    ("WISE EUR TO INR CONSULTING RECEIPT", "Freelancing"),
+    ("GHOSTWRITING ARTICLE FREELANCE PAY", "Freelancing"),
+    # Rental income
+    ("UPI/CR/9981/TENANT KARTIK FLAT 4A", "Rental income"),
+    ("NEFT CR GROUND FLOOR SHOP LEASE", "Rental income"),
+    ("HOUSEHOLD TENANCY MONTHLY RENT INFLOW", "Rental income"),
+    ("AIRBNB SUPERHOST BOOKING PAYOUT CR", "Rental income"),
+    # Interest income
+    ("CREDITED SB INT Q4 FY25-26", "Interest income"),
+    ("TERM DEPOSIT QUARTERLY INT PAYOUT", "Interest income"),
+    ("SGB SEMI ANNUAL COUPON CREDIT", "Interest income"),
+    ("CORPORATE BOND INTEREST CREDIT ACH", "Interest income"),
+    # Food
+    ("UPI/DR/88231/ZOMATO DINNER ORDER", "Food"),
+    ("POS 4412XX8812 DOMINOS PIZZA OUTLET", "Food"),
+    ("SWIGGY INSTAMART GROCERY CHECKOUT", "Food"),
+    ("BLINKIT VEGETABLES MILK DELIVERY DR", "Food"),
+    # Shopping
+    ("POS 5210XX4401 MYNTRA APPAREL SALE", "Shopping"),
+    ("AMAZON PAY INDIA ELECTRONICS BUY", "Shopping"),
+    ("FLIPKART RETAIL ONLINE ORDER DR", "Shopping"),
+    ("CROMA STORE APPLIANCE PURCHASE POS", "Shopping"),
+    # Transport
+    ("UPI/DR/44210/UBER AIRPORT CAB FARE", "Transport"),
+    ("SHELL PETROL STATION HIGHWAY FUEL", "Transport"),
+    ("IRCTC E-TICKET CONFIRMED BOOKING", "Transport"),
+    ("MUMBAI METRO ONE CARD TOPUP UPI", "Transport"),
+    # Rent
+    ("CRED RENTPAY HOMEOWNER TRANSFER DR", "Rent"),
+    ("NEFT DR LANDLORD MONTHLY RESIDENCE", "Rent"),
+    ("UPI/DR/22190/PG HOSTEL ROOM RENT", "Rent"),
+    ("CHQ DR APARTMENT LEASE RENT PAYMENT", "Rent"),
+    # Electricity
+    ("BESCOM ONLINE POWER BILL PAYMENT", "Electricity"),
+    ("TATA POWER MUMBAI ELECTRICITY DR", "Electricity"),
+    ("ADANI ELECTRICITY MONTHLY UTILITY", "Electricity"),
+    ("MSEDCL MAHAVITARAN BILL UPI DR", "Electricity"),
+    # Education
+    ("NEFT DR ST XAVIERS SCHOOL FEE", "Education"),
+    ("POS BITS PILANI TUITION INSTALLMENT", "Education"),
+    ("EDX PROFESSIONAL CERTIFICATE FEE", "Education"),
+    ("CHQ PAID ENGINEERING COLLEGE FEE", "Education"),
+    # Healthcare
+    ("UPI/DR/71922/MAX HOSPITAL CHECKUP", "Healthcare"),
+    ("APOLLO PHARMACY TABLETS POS DR", "Healthcare"),
+    ("TATA 1MG LAB DIAGNOSTICS BOOKING", "Healthcare"),
+    ("DENTIST CONSULTATION CLINIC CARD", "Healthcare"),
+    # Entertainment
+    ("POS 4111XX8823 CINEPOLIS MOVIE PASS", "Entertainment"),
+    ("BOOKMYSHOW COMEDY SHOW TICKET DR", "Entertainment"),
+    ("WONDERLA AMUSEMENT PARK ENTRY FEE", "Entertainment"),
+    ("XBOX STORE GAME DOWNLOAD CHARGE", "Entertainment"),
+    # Insurance
+    ("NACH DR LIC TERM POLICY PREMIUM", "Insurance"),
+    ("HDFC ERGO HEALTH INSURANCE RENEWAL", "Insurance"),
+    ("ICICI LOMBARD CAR INSURANCE DR", "Insurance"),
+    ("STAR HEALTH MEDICLAIM PREMIUM AUTO", "Insurance"),
+    # Subscriptions
+    ("AUTOPAY NETFLIX INDIA MONTHLY PLAN", "Subscriptions"),
+    ("SPOTIFY PREMIUM FAMILY BILLING DR", "Subscriptions"),
+    ("AMAZON PRIME ANNUAL MEMBERSHIP UPI", "Subscriptions"),
+    ("GOOGLE ONE CLOUD STORAGE RENEWAL", "Subscriptions"),
 ]
 
 
@@ -548,6 +696,11 @@ def _make_vectorizer() -> FeatureUnion:
 
 
 def train_and_save() -> dict:
+    # Guarantee zero overlap between training and strictly unseen eval benchmark
+    unseen_texts = [preprocess_text(raw) for raw, _ in UNSEEN_EVAL_SAMPLES]
+    unseen_labels = [label for _, label in UNSEEN_EVAL_SAMPLES]
+    unseen_set = set(unseen_texts)
+
     # Deduplicate by preprocessed text to guarantee zero train/test leakage
     seen: set[str] = set()
     clean_texts: list[str] = []
@@ -555,7 +708,7 @@ def train_and_save() -> dict:
     raw_rows: list[tuple[str, str]] = []
     for raw, label in TRAINING_SAMPLES:
         proc = preprocess_text(raw)
-        if proc in seen:
+        if proc in seen or proc in unseen_set:
             continue
         seen.add(proc)
         clean_texts.append(proc)
@@ -591,6 +744,8 @@ def train_and_save() -> dict:
     best_cv = -1.0
     best_holdout_acc = 0.0
     best_holdout_f1 = 0.0
+    best_unseen_acc = 0.0
+    best_unseen_f1 = 0.0
     best_report = {}
 
     for name, pipe in candidates.items():
@@ -599,12 +754,21 @@ def train_and_save() -> dict:
         preds = pipe.predict(x_test)
         acc = float(accuracy_score(y_test, preds))
         f1 = float(f1_score(y_test, preds, average="weighted"))
+
+        # Evaluate generalization on strictly held-out unseen narrations (fit only on clean_texts)
+        pipe.fit(clean_texts, clean_labels)
+        unseen_preds = pipe.predict(unseen_texts)
+        u_acc = float(accuracy_score(unseen_labels, unseen_preds))
+        u_f1 = float(f1_score(unseen_labels, unseen_preds, average="weighted"))
+
         mean_cv = float(cv_scores.mean())
         std_cv = float(cv_scores.std())
         comparison.append({
             "model": name,
             "holdout_accuracy": round(acc, 4),
             "holdout_weighted_f1": round(f1, 4),
+            "unseen_accuracy": round(u_acc, 4),
+            "unseen_weighted_f1": round(u_f1, 4),
             "cv_5fold_mean_f1": round(mean_cv, 4),
             "cv_5fold_std_f1": round(std_cv, 4),
         })
@@ -613,9 +777,11 @@ def train_and_save() -> dict:
             best_name = name
             best_holdout_acc = acc
             best_holdout_f1 = f1
+            best_unseen_acc = u_acc
+            best_unseen_f1 = u_f1
             best_report = classification_report(y_test, preds, zero_division=0, output_dict=True)
 
-    # Refit winning architecture on full deduplicated corpus
+    # Refit winning architecture on full deduplicated corpus (zero unseen overlap)
     final_pipeline = candidates[best_name]
     final_pipeline.fit(clean_texts, clean_labels)
 
@@ -624,9 +790,12 @@ def train_and_save() -> dict:
         "selected_classifier": best_name,
         "training_corpus_size": len(clean_texts),
         "deduplicated_from": len(TRAINING_SAMPLES),
+        "unseen_benchmark_size": len(unseen_texts),
         "classes": sorted(set(clean_labels)),
         "holdout_accuracy": round(best_holdout_acc, 4),
         "holdout_weighted_f1": round(best_holdout_f1, 4),
+        "unseen_accuracy": round(best_unseen_acc, 4),
+        "unseen_weighted_f1": round(best_unseen_f1, 4),
         "cv_5fold_mean_f1": round(best_cv, 4),
         "cv_5fold_std_f1": round(
             next(c["cv_5fold_std_f1"] for c in comparison if c["model"] == best_name), 4

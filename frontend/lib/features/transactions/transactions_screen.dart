@@ -2,6 +2,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/network/api_client.dart';
+import '../../core/services/on_device_ocr_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/validators/validators.dart';
@@ -451,16 +453,63 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
     });
     try {
       final f = picked.files.single;
-      final res = await auth.api.uploadStatement(
-            accountId: _accountId!,
-            filePath: f.path!,
-            fileName: f.name,
-            bankFormat: _bankFormat,
-            password: _passCtrl.text.trim(),
-          );
+      final filePath = f.path!;
+      final ext = (f.extension ?? '').toLowerCase();
+      Map<String, dynamic> result;
+
+      if ((ext == 'jpg' || ext == 'jpeg' || ext == 'png') && OnDeviceOcrService.instance.isSupported) {
+        final ocr = await OnDeviceOcrService.instance.extractFromImage(filePath);
+        if (ocr.text.trim().isEmpty) {
+          throw ApiException(message: ocr.warnings.isNotEmpty ? ocr.warnings.first : 'No text detected in image.');
+        }
+        final res = await auth.api.post('/statements/parse-text', data: {
+          'account_id': _accountId!,
+          'filename': f.name,
+          'raw_text': ocr.text,
+          'page_count': ocr.pageCount,
+          'bank_format': _bankFormat,
+          'ocr_engine': 'google_mlkit_on_device',
+        });
+        result = Map<String, dynamic>.from(res as Map);
+        if (ocr.warnings.isNotEmpty) {
+          result['warnings'] = [...(result['warnings'] as List? ?? []), ...ocr.warnings];
+        }
+      } else {
+        final res = await auth.api.uploadStatement(
+          accountId: _accountId!,
+          filePath: filePath,
+          fileName: f.name,
+          bankFormat: _bankFormat,
+          password: _passCtrl.text.trim(),
+        );
+        result = Map<String, dynamic>.from(res as Map);
+
+        final isScannedPdf = ext == 'pdf' &&
+            result['is_scanned'] == true &&
+            (result['extracted_count'] as num? ?? 0) == 0 &&
+            _passCtrl.text.trim().isEmpty;
+        if (isScannedPdf && OnDeviceOcrService.instance.isSupported) {
+          final ocr = await OnDeviceOcrService.instance.extractFromPdf(filePath);
+          if (ocr.text.trim().isNotEmpty) {
+            final ocrRes = await auth.api.post('/statements/parse-text', data: {
+              'account_id': _accountId!,
+              'filename': f.name,
+              'raw_text': ocr.text,
+              'page_count': ocr.pageCount,
+              'bank_format': _bankFormat,
+              'ocr_engine': 'google_mlkit_on_device_pdf',
+            });
+            result = Map<String, dynamic>.from(ocrRes as Map);
+            if (ocr.warnings.isNotEmpty) {
+              result['warnings'] = [...(result['warnings'] as List? ?? []), ...ocr.warnings];
+            }
+          }
+        }
+      }
+
       if (mounted) {
         setState(() {
-          _parsed = Map<String, dynamic>.from(res as Map);
+          _parsed = result;
           _busy = false;
         });
       }
@@ -526,7 +575,7 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           const DisclaimerChip(
-            text: 'Supports digital PDF, CSV (SBI, HDFC, ICICI, Axis & Generic), and scanned images (requires PaddleOCR on backend). Never asks for banking passwords or PINs.',
+            text: 'Supports digital PDF, CSV (SBI, HDFC, ICICI, Axis & Generic), plus on-device Google ML Kit OCR for scanned PDFs and photos (zero cloud OCR cost). Never asks for banking passwords or PINs.',
           ),
           const SizedBox(height: 14),
           if (_accounts.isNotEmpty)
