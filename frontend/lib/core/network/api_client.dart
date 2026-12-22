@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../constants/app_constants.dart';
 
+typedef IdTokenProvider = Future<String?> Function({bool forceRefresh});
+
 class ApiException implements Exception {
   ApiException({required this.message, this.statusCode, this.code});
 
@@ -19,36 +21,43 @@ class ApiException implements Exception {
 
 /// Centralized cloud-ready REST API client using `package:http`.
 ///
-/// Features:
-/// - No localhost fallback in production builds.
-/// - Automatic exponential-backoff retries for safe GET requests to handle
-///   cloud free-tier cold starts (Render 502/503/504 or 30–60s wake-up delays).
-/// - Clear, honest error messages without ever returning fabricated data.
+/// Security & reliability guarantees:
+/// - Always fetches a fresh Firebase ID token via [tokenProvider] before requests.
+/// - On HTTP 401, automatically forces a single token refresh (`forceRefresh: true`)
+///   and retries once so 1-hour Firebase token expirations never break UX.
+/// - Automatically purges stale localhost / old wrong Render URLs in production.
+/// - Handles Render free-tier cold starts (65s timeout + backoff retries on safe calls).
 class ApiClient {
   ApiClient({
     required FlutterSecureStorage secureStorage,
     http.Client? httpClient,
     String? baseUrl,
+    IdTokenProvider? tokenProvider,
   })  : _storage = secureStorage,
         _client = httpClient ?? http.Client(),
+        _tokenProvider = tokenProvider,
         _baseUrl = (baseUrl ?? AppConstants.defaultApiBaseUrl)
             .replaceAll(RegExp(r'/+$'), '');
 
   final FlutterSecureStorage _storage;
   final http.Client _client;
+  IdTokenProvider? _tokenProvider;
   String _baseUrl;
 
-  /// Generous timeout accommodates Render free-tier cold starts (~30–60s).
   static const Duration _requestTimeout = Duration(seconds: 65);
   static const int _maxColdStartRetries = 2;
 
   String get currentBaseUrl => _baseUrl;
 
+  /// Attach live Firebase ID token provider from [AuthController].
+  void setTokenProvider(IdTokenProvider provider) {
+    _tokenProvider = provider;
+  }
+
   /// Normalize base URL so `/api/v1` is always present exactly once and never duplicated.
   static String normalizeBaseUrl(String raw) {
     var cleaned = raw.trim().replaceAll(RegExp(r'/+$'), '');
     if (cleaned.isEmpty) return '';
-    // Collapse accidental duplicate `/api/v1/api/v1` suffixes
     cleaned = cleaned.replaceAll(RegExp(r'(/api/v1)+$'), '/api/v1');
     if (!cleaned.endsWith('/api/v1')) {
       cleaned = '$cleaned/api/v1';
@@ -66,12 +75,12 @@ class ApiClient {
     final parsed = Uri.tryParse(cleaned);
     if (parsed == null || !parsed.hasScheme || !parsed.hasAuthority) {
       throw ApiException(
-        message: 'Enter a valid server URL starting with https:// (e.g. https://your-service.onrender.com/api/v1).',
+        message: 'Enter a valid server URL starting with https:// (e.g. https://spendwise-ai-backend-o84l.onrender.com/api/v1).',
       );
     }
-    if (AppConstants.isProduction && (parsed.scheme != 'https' || AppConstants.isLocalhostUrl(cleaned))) {
+    if (AppConstants.isProduction && AppConstants.isDeprecatedOrInvalidProdUrl(cleaned)) {
       throw ApiException(
-        message: 'Production builds require a public HTTPS backend URL (localhost is not allowed).',
+        message: 'Production builds require a valid public HTTPS backend URL (localhost and deprecated URLs are not allowed).',
       );
     }
     await _storage.write(key: AppConstants.keyApiBaseUrl, value: cleaned);
@@ -82,10 +91,7 @@ class ApiClient {
     final savedUrl = await _storage.read(key: AppConstants.keyApiBaseUrl);
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
       final normSaved = normalizeBaseUrl(savedUrl);
-      // In production, purge any stale localhost / non-HTTPS URL saved from earlier dev builds.
-      final invalidForProd = AppConstants.isProduction &&
-          (AppConstants.isLocalhostUrl(normSaved) || !normSaved.startsWith('https://'));
-      if (invalidForProd) {
+      if (AppConstants.isProduction && AppConstants.isDeprecatedOrInvalidProdUrl(normSaved)) {
         await _storage.delete(key: AppConstants.keyApiBaseUrl);
         _baseUrl = normalizeBaseUrl(AppConstants.defaultApiBaseUrl);
       } else {
@@ -97,11 +103,7 @@ class ApiClient {
       _baseUrl = normalizeBaseUrl(_baseUrl);
     }
     if (_baseUrl.isEmpty) {
-      throw ApiException(
-        code: 'server_not_configured',
-        message:
-            'Cloud backend URL is not configured yet. Open "Cloud Backend Server URL" on Sign In and enter your deployed HTTPS Render URL (e.g. https://your-service.onrender.com/api/v1).',
-      );
+      _baseUrl = AppConstants.productionApiBaseUrl;
     }
     return _baseUrl;
   }
@@ -109,7 +111,6 @@ class ApiClient {
   Future<Uri> _buildUri(String path, [Map<String, dynamic>? query]) async {
     final base = await _resolveBaseUrl();
     var cleanPath = path.startsWith('/') ? path : '/$path';
-    // Guard against duplicating `/api/v1` if caller accidentally included it.
     if (base.endsWith('/api/v1') && cleanPath.startsWith('/api/v1/')) {
       cleanPath = cleanPath.substring('/api/v1'.length);
     }
@@ -122,11 +123,22 @@ class ApiClient {
     return uri.replace(queryParameters: params);
   }
 
-  Future<Map<String, String>> _headers({bool jsonBody = true}) async {
+  Future<Map<String, String>> _headers({
+    bool jsonBody = true,
+    bool forceRefreshToken = false,
+  }) async {
     final headers = <String, String>{'Accept': 'application/json'};
     if (jsonBody) headers['Content-Type'] = 'application/json';
-    final token = await _storage.read(key: AppConstants.keyAuthToken);
-    if (token != null && token.isNotEmpty) {
+
+    String? token;
+    if (_tokenProvider != null) {
+      token = await _tokenProvider!(forceRefresh: forceRefreshToken);
+    }
+    if (token == null || token.isEmpty) {
+      token = await _storage.read(key: AppConstants.keyAuthToken);
+    }
+    // Never send stale local dev tokens in production.
+    if (token != null && token.isNotEmpty && !(AppConstants.isProduction && token.startsWith('dev:'))) {
       headers['Authorization'] = 'Bearer $token';
     }
     return headers;
@@ -142,21 +154,27 @@ class ApiClient {
   Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
     final uri = await _buildUri(path, query);
     return _exec(
-      () async => _client
-          .get(uri, headers: await _headers(jsonBody: false))
+      (forceRefresh) async => _client
+          .get(uri, headers: await _headers(jsonBody: false, forceRefreshToken: forceRefresh))
           .timeout(_requestTimeout),
       allowRetry: true,
+      allowAuthRefresh: path != '/health',
     );
   }
 
   Future<List<int>> getBytes(String path) async {
     final uri = await _buildUri(path);
+    var refreshedAuth = false;
     for (var attempt = 0; attempt <= _maxColdStartRetries; attempt++) {
       try {
         final res = await _client
-            .get(uri, headers: await _headers(jsonBody: false))
+            .get(uri, headers: await _headers(jsonBody: false, forceRefreshToken: refreshedAuth))
             .timeout(_requestTimeout);
         if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+        if (res.statusCode == 401 && !refreshedAuth && _tokenProvider != null) {
+          refreshedAuth = true;
+          continue;
+        }
         if (_isColdStartStatus(res.statusCode) && attempt < _maxColdStartRetries) {
           await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
           continue;
@@ -184,10 +202,11 @@ class ApiClient {
     final uri = await _buildUri(path);
     final body = data == null ? null : jsonEncode(data);
     return _exec(
-      () async => _client
-          .post(uri, headers: await _headers(), body: body)
+      (forceRefresh) async => _client
+          .post(uri, headers: await _headers(forceRefreshToken: forceRefresh), body: body)
           .timeout(_requestTimeout),
       allowRetry: false,
+      allowAuthRefresh: true,
     );
   }
 
@@ -195,10 +214,11 @@ class ApiClient {
     final uri = await _buildUri(path);
     final body = data == null ? null : jsonEncode(data);
     return _exec(
-      () async => _client
-          .put(uri, headers: await _headers(), body: body)
+      (forceRefresh) async => _client
+          .put(uri, headers: await _headers(forceRefreshToken: forceRefresh), body: body)
           .timeout(_requestTimeout),
       allowRetry: true,
+      allowAuthRefresh: true,
     );
   }
 
@@ -206,20 +226,22 @@ class ApiClient {
     final uri = await _buildUri(path);
     final body = data == null ? null : jsonEncode(data);
     return _exec(
-      () async => _client
-          .patch(uri, headers: await _headers(), body: body)
+      (forceRefresh) async => _client
+          .patch(uri, headers: await _headers(forceRefreshToken: forceRefresh), body: body)
           .timeout(_requestTimeout),
       allowRetry: false,
+      allowAuthRefresh: true,
     );
   }
 
   Future<dynamic> delete(String path) async {
     final uri = await _buildUri(path);
     return _exec(
-      () async => _client
-          .delete(uri, headers: await _headers(jsonBody: false))
+      (forceRefresh) async => _client
+          .delete(uri, headers: await _headers(jsonBody: false, forceRefreshToken: forceRefresh))
           .timeout(_requestTimeout),
       allowRetry: false,
+      allowAuthRefresh: true,
     );
   }
 
@@ -232,30 +254,35 @@ class ApiClient {
     Map<String, String>? columnMapping,
   }) async {
     final uri = await _buildUri('/statements/parse');
-    try {
-      final req = http.MultipartRequest('POST', uri);
-      final headers = await _headers(jsonBody: false);
-      req.headers.addAll(headers);
-      req.fields['account_id'] = accountId;
-      if (bankFormat != null && bankFormat.isNotEmpty) req.fields['bank_format'] = bankFormat;
-      if (password != null && password.isNotEmpty) req.fields['password'] = password;
-      if (columnMapping != null && columnMapping.isNotEmpty) {
-        req.fields['column_mapping_json'] = jsonEncode(columnMapping);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final req = http.MultipartRequest('POST', uri);
+        req.headers.addAll(await _headers(jsonBody: false, forceRefreshToken: attempt > 0));
+        req.fields['account_id'] = accountId;
+        if (bankFormat != null && bankFormat.isNotEmpty) req.fields['bank_format'] = bankFormat;
+        if (password != null && password.isNotEmpty) req.fields['password'] = password;
+        if (columnMapping != null && columnMapping.isNotEmpty) {
+          req.fields['column_mapping_json'] = jsonEncode(columnMapping);
+        }
+        req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: fileName));
+        final streamed = await _client.send(req).timeout(const Duration(seconds: 90));
+        final res = await http.Response.fromStream(streamed);
+        if (res.statusCode == 401 && attempt == 0 && _tokenProvider != null) {
+          continue;
+        }
+        return _decodeResponse(res);
+      } on TimeoutException {
+        throw ApiException(
+          code: 'timeout',
+          message: 'Statement processing timed out. If the server is waking up, retry in a moment.',
+        );
+      } on SocketException {
+        throw _connectionError();
+      } on http.ClientException {
+        throw _connectionError();
       }
-      req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: fileName));
-      final streamed = await _client.send(req).timeout(const Duration(seconds: 90));
-      final res = await http.Response.fromStream(streamed);
-      return _decodeResponse(res);
-    } on TimeoutException {
-      throw ApiException(
-        code: 'timeout',
-        message: 'Statement processing timed out. If the server is waking up, retry in a moment.',
-      );
-    } on SocketException {
-      throw _connectionError();
-    } on http.ClientException {
-      throw _connectionError();
     }
+    throw _connectionError();
   }
 
   bool _isColdStartStatus(int code) => code == 502 || code == 503 || code == 504;
@@ -265,7 +292,7 @@ class ApiClient {
       return ApiException(
         code: 'localhost_unreachable',
         message:
-            'Cannot reach $_baseUrl from this device. On a physical phone without USB debugging, use your deployed HTTPS cloud backend URL instead of localhost.',
+            'Cannot reach $_baseUrl from this device. On a physical phone, use your deployed HTTPS cloud backend URL instead of localhost.',
       );
     }
     return ApiException(
@@ -276,13 +303,22 @@ class ApiClient {
   }
 
   Future<dynamic> _exec(
-    Future<http.Response> Function() fn, {
+    Future<http.Response> Function(bool forceRefresh) fn, {
     required bool allowRetry,
+    required bool allowAuthRefresh,
   }) async {
     final maxRetries = allowRetry ? _maxColdStartRetries : 0;
+    var didForceRefresh = false;
+
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        final res = await fn();
+        final res = await fn(didForceRefresh);
+        // Automatically refresh expired Firebase ID token once on HTTP 401.
+        if (res.statusCode == 401 && allowAuthRefresh && !didForceRefresh && _tokenProvider != null) {
+          didForceRefresh = true;
+          final refreshedRes = await fn(true);
+          return _decodeResponse(refreshedRes);
+        }
         if (_isColdStartStatus(res.statusCode) && attempt < maxRetries) {
           await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
           continue;

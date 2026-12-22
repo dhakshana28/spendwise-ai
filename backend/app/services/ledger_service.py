@@ -15,6 +15,7 @@ Key accounting invariants:
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -855,17 +856,69 @@ def delete_liability(store: BaseStore, user_id: str, lia_id: str) -> dict[str, A
     return {"deleted": True, "liability_id": lia_id}
 
 
-def compute_financial_snapshot(store: BaseStore, user_id: str, target_month: str | None = None) -> dict[str, Any]:
+def fetch_user_collections_parallel(
+    store: BaseStore,
+    user_id: str,
+    collections: list[str],
+    include_profile: bool = False,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any] | None]:
+    """Fetch multiple independent user-scoped collections concurrently to minimize Firestore RTTs."""
+    results: dict[str, list[dict[str, Any]]] = {}
+    profile_doc: dict[str, Any] | None = None
+    total_tasks = len(collections) + (1 if include_profile else 0)
+    if total_tasks == 0:
+        return results, None
+    with ThreadPoolExecutor(max_workers=min(6, total_tasks)) as pool:
+        futures = {col: pool.submit(store.list_docs, user_id, col) for col in collections}
+        prof_future = pool.submit(store.get_doc, user_id, "financial_profile", "main") if include_profile else None
+        for col, fut in futures.items():
+            results[col] = fut.result()
+        if prof_future is not None:
+            profile_doc = prof_future.result()
+    return results, profile_doc
+
+
+def get_accounts_overview(store: BaseStore, user_id: str, include_archived: bool = False) -> dict[str, Any]:
+    """Consolidated single-round-trip fetch for the Accounts & Net Worth hub."""
+    cols, _ = fetch_user_collections_parallel(
+        store, user_id, ["financial_accounts", "assets", "liabilities"]
+    )
+    accounts = []
+    for doc in cols["financial_accounts"]:
+        if not include_archived and doc.get("status") == "archived":
+            continue
+        accounts.append(_format_account(doc))
+    assets = [_format_asset(d) for d in cols["assets"]]
+    liabilities = [_format_liability(d) for d in cols["liabilities"]]
+    return {
+        "accounts": accounts,
+        "assets": assets,
+        "liabilities": liabilities,
+    }
+
+
+def compute_financial_snapshot(
+    store: BaseStore,
+    user_id: str,
+    target_month: str | None = None,
+    preloaded: dict[str, list[dict[str, Any]]] | None = None,
+    preloaded_profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Single authoritative financial summary derived dynamically from DB records.
 
-    Prevents double counting:
-    - Bank balances & Cash wallets come ONLY from active financial_accounts.
-    - Non-cash investments & physical assets come from assets (skipping any linked_account_id duplicate).
-    - Monthly income/expenses come from actual recorded transactions (internal transfers excluded).
-    - Profile estimates are reported separately as profile_estimates.
+    Accepts optional preloaded collections so callers like `/dashboard` never
+    read Firestore collections twice.
     """
+    if preloaded is None:
+        preloaded, preloaded_profile = fetch_user_collections_parallel(
+            store,
+            user_id,
+            ["financial_accounts", "assets", "liabilities", "transactions", "financial_goals"],
+            include_profile=True,
+        )
+
     accounts = [
-        a for a in store.list_docs(user_id, "financial_accounts") if a.get("status", "active") == "active"
+        a for a in preloaded.get("financial_accounts", []) if a.get("status", "active") == "active"
     ]
     bank_paise = 0
     cash_paise = 0
@@ -879,7 +932,7 @@ def compute_financial_snapshot(store: BaseStore, user_id: str, target_month: str
         if acc.get("include_in_planning", True) and bal > 0:
             planning_liquid_paise += bal
 
-    assets = store.list_docs(user_id, "assets")
+    assets = preloaded.get("assets", [])
     active_acc_ids = {a["id"] for a in accounts}
     investments_paise = 0
     other_assets_paise = 0
@@ -905,7 +958,7 @@ def compute_financial_snapshot(store: BaseStore, user_id: str, target_month: str
     if cash_paise > 0:
         asset_allocation["cash"] += cash_paise
 
-    liabilities = store.list_docs(user_id, "liabilities")
+    liabilities = preloaded.get("liabilities", [])
     total_liabilities_paise = sum(int(item.get("outstanding_balance_paise", 0)) for item in liabilities)
     total_emi_paise = sum(int(item.get("monthly_emi_paise", 0)) for item in liabilities)
 
@@ -915,7 +968,7 @@ def compute_financial_snapshot(store: BaseStore, user_id: str, target_month: str
 
     # Transaction rollups for target_month (defaults to current calendar month)
     cur_month = target_month or month_key(today_iso())
-    txns = store.list_docs(user_id, "transactions")
+    txns = preloaded.get("transactions", [])
     monthly_income_paise = 0
     monthly_expense_paise = 0
     monthly_loan_outflow_paise = 0
@@ -946,7 +999,7 @@ def compute_financial_snapshot(store: BaseStore, user_id: str, target_month: str
 
     monthly_surplus_paise = monthly_income_paise - monthly_expense_paise - monthly_loan_outflow_paise
 
-    profile = store.get_doc(user_id, "financial_profile", "main")
+    profile = preloaded_profile
     profile_estimates = None
     if profile:
         profile_estimates = {
@@ -958,7 +1011,7 @@ def compute_financial_snapshot(store: BaseStore, user_id: str, target_month: str
             "risk_tolerance": profile.get("risk_tolerance", "moderate"),
         }
 
-    goals = store.list_docs(user_id, "financial_goals")
+    goals = preloaded.get("financial_goals", [])
     return {
         "month": cur_month,
         "has_accounts": len(accounts) > 0,

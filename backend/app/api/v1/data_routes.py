@@ -71,6 +71,16 @@ async def create_account(
     return ledger_service.create_account(store, user.uid, payload)
 
 
+@router.get("/accounts/overview", tags=["Accounts"])
+async def accounts_overview(
+    include_archived: bool = False,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    """Consolidated single-round-trip endpoint for accounts, assets, and liabilities."""
+    return ledger_service.get_accounts_overview(store, user.uid, include_archived=include_archived)
+
+
 @router.get("/accounts/{account_id}", response_model=AccountResponse, tags=["Accounts"])
 async def get_account(
     account_id: str,

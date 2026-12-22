@@ -180,12 +180,16 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final _tokenCtrl = TextEditingController();
-  final _serverCtrl = TextEditingController();
   bool _obscure = true;
-  bool _useFirebaseToken = false;
   bool _testingServer = false;
   String? _serverStatus;
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _testConnection() async {
     final auth = context.read<AuthController>();
@@ -194,12 +198,11 @@ class _LoginScreenState extends State<LoginScreen> {
       _serverStatus = 'Checking cloud server (free tier cold start may take ~30–60s)...';
     });
     try {
-      await auth.api.setBaseUrl(_serverCtrl.text.trim());
       final health = await auth.api.checkHealth();
       if (mounted) {
         setState(() {
           _serverStatus =
-              'Connected: ${health['app_name'] ?? 'SpendWise AI'} (${health['storage_backend'] ?? 'cloud'}, env: ${health['environment'] ?? 'unknown'})';
+              'Connected: ${health['app_name'] ?? 'SpendWise AI'} (${health['storage_backend'] ?? 'firestore'})';
           _testingServer = false;
         });
       }
@@ -213,41 +216,12 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_serverCtrl.text.isEmpty) {
-      _serverCtrl.text = context.read<AuthController>().api.currentBaseUrl;
-    }
-  }
-
-  @override
-  void dispose() {
-    _emailCtrl.dispose();
-    _passCtrl.dispose();
-    _tokenCtrl.dispose();
-    _serverCtrl.dispose();
-    super.dispose();
-  }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    final auth = context.read<AuthController>();
-    try {
-      if (_serverCtrl.text.trim().isNotEmpty) {
-        await auth.api.setBaseUrl(_serverCtrl.text.trim());
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
-      }
-      return;
-    }
-    if (_useFirebaseToken) {
-      await auth.signInWithToken(token: _tokenCtrl.text, email: _emailCtrl.text);
-    } else {
-      await auth.signInLocalDev(email: _emailCtrl.text);
-    }
+    await context.read<AuthController>().signInWithEmailPassword(
+          email: _emailCtrl.text,
+          password: _passCtrl.text,
+        );
   }
 
   @override
@@ -275,7 +249,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 Text('Welcome back', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
                 Text(
-                  'Sign in to manage your accounts, forecasts, and loan/investment plans.',
+                  'Sign in securely with your SpendWise AI account.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.mutedLight),
                 ),
                 const SizedBox(height: 24),
@@ -286,93 +260,31 @@ class _LoginScreenState extends State<LoginScreen> {
                   validator: AppValidators.email,
                 ),
                 const SizedBox(height: 14),
-                if (!_useFirebaseToken)
-                  TextFormField(
-                    controller: _passCtrl,
-                    obscureText: _obscure,
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outline),
-                      suffixIcon: IconButton(
-                        icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                      ),
+                TextFormField(
+                  controller: _passCtrl,
+                  obscureText: _obscure,
+                  decoration: InputDecoration(
+                    labelText: 'Password',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                      onPressed: () => setState(() => _obscure = !_obscure),
                     ),
-                    validator: (v) => AppValidators.requiredField(v, label: 'Password'),
-                  )
-                else
-                  TextFormField(
-                    controller: _tokenCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Firebase ID Token',
-                      hintText: 'Paste verified Firebase Auth ID token',
-                      prefixIcon: Icon(Icons.vpn_key_outlined),
-                    ),
-                    validator: (v) => AppValidators.requiredField(v, label: 'ID Token'),
                   ),
-                const SizedBox(height: 8),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    TextButton(
-                      onPressed: () => setState(() => _useFirebaseToken = !_useFirebaseToken),
-                      child: Text(_useFirebaseToken ? 'Use Email / Dev Auth' : 'Use Firebase ID Token'),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
-                      ),
-                      child: const Text('Forgot password?'),
-                    ),
-                  ],
+                  validator: (v) => AppValidators.requiredField(v, label: 'Password'),
                 ),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  initiallyExpanded: _serverCtrl.text.isEmpty,
-                  title: const Text('Cloud Backend Server URL', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  children: [
-                    TextFormField(
-                      controller: _serverCtrl,
-                      keyboardType: TextInputType.url,
-                      decoration: const InputDecoration(
-                        labelText: 'Backend API Base URL',
-                        hintText: 'https://spendwise-ai-backend.onrender.com/api/v1',
-                      ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
                     ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: _testingServer ? null : _testConnection,
-                        icon: _testingServer
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.cloud_done_outlined, size: 17),
-                        label: const Text('Test Cloud Connection'),
-                      ),
-                    ),
-                    if (_serverStatus != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        _serverStatus!,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: _serverStatus!.startsWith('Connected:') ? AppColors.income : AppColors.warning,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Production uses HTTPS Render backend + Cloud Firestore + Firebase ID tokens (works on mobile data & Wi-Fi even when your laptop is off).',
-                      style: TextStyle(fontSize: 11.5, color: AppColors.mutedLight),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
+                    child: const Text('Forgot password?'),
+                  ),
                 ),
                 if (auth.error != null) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -407,6 +319,41 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: const Text('Create account'),
                     ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Cloud Connection Status', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.mutedLight)),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        AppConstants.productionApiBaseUrl,
+                        style: const TextStyle(fontSize: 11.5, color: AppColors.mutedLight),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: _testingServer ? null : _testConnection,
+                        icon: _testingServer
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.cloud_done_outlined, size: 17),
+                        label: const Text('Test Cloud Connection'),
+                      ),
+                    ),
+                    if (_serverStatus != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        _serverStatus!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: _serverStatus!.startsWith('Connected:') ? AppColors.income : AppColors.warning,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -445,15 +392,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final auth = context.read<AuthController>();
-    final ok = await auth.signInLocalDev(email: _emailCtrl.text);
+    final ok = await auth.registerWithEmailPassword(
+      fullName: _nameCtrl.text.trim(),
+      email: _emailCtrl.text.trim(),
+      password: _passCtrl.text,
+    );
     if (ok && mounted) {
-      try {
-        await auth.api.put('/profile', data: {
-          'full_name': _nameCtrl.text.trim(),
-          'employment_type': 'salaried',
-        });
-      } catch (_) {}
-      if (mounted) Navigator.pop(context);
+      Navigator.pop(context);
     }
   }
 
@@ -531,6 +476,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   bool _submitted = false;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -553,7 +499,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   Text('Check your email', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
                   Text(
-                    'When Firebase Auth is enabled for ${_emailCtrl.text.trim()}, a password reset link is sent there.',
+                    'A Firebase password reset link has been sent to ${_emailCtrl.text.trim()}.',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: AppColors.mutedLight),
                   ),
@@ -566,7 +512,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Enter your registered email address to request a password reset.'),
+                    const Text('Enter your registered email address to receive a password reset link.'),
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _emailCtrl,
@@ -576,12 +522,25 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     ),
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: () {
-                        if (_formKey.currentState!.validate()) {
-                          setState(() => _submitted = true);
-                        }
-                      },
-                      child: const Text('Send Reset Instructions'),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              if (!_formKey.currentState!.validate()) return;
+                              final auth = context.read<AuthController>();
+                              final messenger = ScaffoldMessenger.of(context);
+                              setState(() => _busy = true);
+                              final err = await auth.sendPasswordReset(_emailCtrl.text);
+                              if (!mounted) return;
+                              setState(() => _busy = false);
+                              if (err != null) {
+                                messenger.showSnackBar(SnackBar(content: Text(err)));
+                              } else {
+                                setState(() => _submitted = true);
+                              }
+                            },
+                      child: _busy
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('Send Reset Link'),
                     ),
                   ],
                 ),
@@ -612,7 +571,7 @@ class EmailVerificationScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Email verification is enforced by Firebase Authentication in production environments. Once verified, tap below to continue.',
+              'Open the verification link sent to your email, then tap below to refresh.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.mutedLight),
             ),

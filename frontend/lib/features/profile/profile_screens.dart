@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/user_data_cache.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 
@@ -144,6 +145,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!ok || !mounted) return;
     try {
       await context.read<AuthController>().api.delete('/auth/delete-data');
+      await UserDataCache.clearAll();
       if (mounted) {
         context.read<AuthController>().triggerRefresh();
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All financial data deleted.')));

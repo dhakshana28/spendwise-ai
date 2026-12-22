@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/user_data_cache.dart';
 import '../../core/validators/validators.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
@@ -20,17 +21,64 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
   List<Map<String, dynamic>> _assets = [];
   List<Map<String, dynamic>> _liabilities = [];
   bool _loading = true;
+  bool _refreshing = false;
+  bool _hasCache = false;
   String? _error;
+  String? _lastUid;
   int _lastTick = -1;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final tick = context.watch<AuthController>().refreshTick;
-    if (tick != _lastTick) {
+    final (uid, tick) = context.select<AuthController, (String?, int)>(
+      (a) => (a.userId, a.refreshTick),
+    );
+    if (uid != _lastUid) {
+      _lastUid = uid;
       _lastTick = tick;
-      _load();
+      final mem = UserDataCache.getMemory(uid, 'accounts_overview');
+      if (mem != null) {
+        _applyOverview(mem);
+        _hasCache = true;
+        _loading = false;
+      } else {
+        _accounts = [];
+        _assets = [];
+        _liabilities = [];
+        _hasCache = false;
+        _loading = true;
+      }
+      _hydrateAndRefresh(uid);
+    } else if (tick != _lastTick) {
+      _lastTick = tick;
+      _load(uid);
     }
+  }
+
+  void _applyOverview(Map<String, dynamic> overview) {
+    _accounts = List<Map<String, dynamic>>.from(
+      (overview['accounts'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    _assets = List<Map<String, dynamic>>.from(
+      (overview['assets'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    _liabilities = List<Map<String, dynamic>>.from(
+      (overview['liabilities'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+  }
+
+  Future<void> _hydrateAndRefresh(String? uid) async {
+    if (!_hasCache && uid != null) {
+      final cached = await UserDataCache.get(uid, 'accounts_overview');
+      if (cached != null && mounted && _lastUid == uid) {
+        setState(() {
+          _applyOverview(cached);
+          _hasCache = true;
+          _loading = false;
+        });
+      }
+    }
+    await _load(uid);
   }
 
   @override
@@ -39,31 +87,35 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load([String? targetUid]) async {
+    if (!mounted) return;
+    final auth = context.read<AuthController>();
+    final uid = targetUid ?? auth.userId;
+    if (uid == null || uid.isEmpty) return;
     setState(() {
-      _loading = true;
+      _loading = !_hasCache;
+      _refreshing = _hasCache;
       _error = null;
     });
     try {
-      final api = context.read<AuthController>().api;
-      final res = await Future.wait([
-        api.get('/accounts'),
-        api.get('/assets'),
-        api.get('/liabilities'),
-      ]);
-      if (mounted) {
+      // Single consolidated round trip instead of 3 separate HTTP calls.
+      final res = await auth.api.get('/accounts/overview');
+      final fresh = Map<String, dynamic>.from(res as Map);
+      await UserDataCache.put(uid, 'accounts_overview', fresh);
+      if (mounted && _lastUid == uid) {
         setState(() {
-          _accounts = List<Map<String, dynamic>>.from((res[0] as List).map((e) => Map<String, dynamic>.from(e as Map)));
-          _assets = List<Map<String, dynamic>>.from((res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)));
-          _liabilities = List<Map<String, dynamic>>.from((res[2] as List).map((e) => Map<String, dynamic>.from(e as Map)));
+          _applyOverview(fresh);
+          _hasCache = true;
           _loading = false;
+          _refreshing = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && _lastUid == uid) {
         setState(() {
-          _error = e.toString();
+          _error = _hasCache ? null : e.toString();
           _loading = false;
+          _refreshing = false;
         });
       }
     }
@@ -97,19 +149,28 @@ class _AccountsHubScreenState extends State<AccountsHubScreen> with SingleTicker
             ),
           ),
         ],
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(text: 'Accounts & Cash'),
-            Tab(text: 'Assets'),
-            Tab(text: 'Liabilities'),
-          ],
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(_refreshing ? 50 : 48),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_refreshing) const LinearProgressIndicator(minHeight: 2),
+              TabBar(
+                controller: _tabs,
+                tabs: const [
+                  Tab(text: 'Accounts & Cash'),
+                  Tab(text: 'Assets'),
+                  Tab(text: 'Liabilities'),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
       body: _loading
           ? const LoadingSkeletonList()
           : _error != null
-              ? ErrorBannerView(message: _error!, onRetry: _load)
+              ? ErrorBannerView(message: _error!, onRetry: () => _load())
               : TabBarView(
                   controller: _tabs,
                   children: [

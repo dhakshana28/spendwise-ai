@@ -99,7 +99,12 @@ def _verify_firebase_token(token: str, settings: Settings) -> AuthenticatedUser:
     try:
         from firebase_admin import auth
 
-        decoded = auth.verify_id_token(token, app=app, check_revoked=False)
+        decoded = auth.verify_id_token(
+            token,
+            app=app,
+            check_revoked=False,
+            clock_skew_seconds=10,
+        )
         uid = decoded.get("uid")
         if not uid:
             raise HTTPException(
@@ -115,10 +120,18 @@ def _verify_firebase_token(token: str, settings: Settings) -> AuthenticatedUser:
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Token verification failed: %s", type(exc).__name__)
+        err_name = type(exc).__name__
+        logger.warning("Firebase ID token verification failed: %s", err_name)
+        if err_name == "ExpiredIdTokenError":
+            detail = "Firebase authentication token expired. Refreshing session required."
+        elif err_name == "RevokedIdTokenError":
+            detail = "Firebase authentication token has been revoked. Please sign in again."
+        else:
+            detail = "Invalid or expired Firebase authentication token."
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired authentication token.",
+            detail=detail,
+            headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
 

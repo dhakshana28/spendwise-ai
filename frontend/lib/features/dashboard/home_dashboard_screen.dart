@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/user_data_cache.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
@@ -21,38 +22,70 @@ class HomeDashboardScreen extends StatefulWidget {
 class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   Map<String, dynamic>? _data;
   bool _loading = true;
+  bool _refreshing = false;
   String? _error;
+  String? _lastUid;
   int _lastTick = -1;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final tick = context.watch<AuthController>().refreshTick;
-    if (tick != _lastTick) {
+    final (uid, tick) = context.select<AuthController, (String?, int)>(
+      (a) => (a.userId, a.refreshTick),
+    );
+    if (uid != _lastUid) {
+      _lastUid = uid;
       _lastTick = tick;
-      _load();
+      _data = UserDataCache.getMemory(uid, 'dashboard');
+      _loading = _data == null;
+      _hydrateAndRefresh(uid);
+    } else if (tick != _lastTick) {
+      _lastTick = tick;
+      _load(uid);
     }
   }
 
-  Future<void> _load() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = _data == null;
-      _error = null;
-    });
-    try {
-      final res = await context.read<AuthController>().api.get('/dashboard');
-      if (mounted) {
+  Future<void> _hydrateAndRefresh(String? uid) async {
+    if (_data == null && uid != null) {
+      final cached = await UserDataCache.get(uid, 'dashboard');
+      if (cached != null && mounted && _lastUid == uid) {
         setState(() {
-          _data = Map<String, dynamic>.from(res as Map);
+          _data = cached;
           _loading = false;
         });
       }
-    } catch (e) {
-      if (mounted) {
+    }
+    await _load(uid);
+  }
+
+  Future<void> _load([String? targetUid]) async {
+    if (!mounted) return;
+    final auth = context.read<AuthController>();
+    final uid = targetUid ?? auth.userId;
+    if (uid == null || uid.isEmpty) return;
+    setState(() {
+      _loading = _data == null;
+      _refreshing = _data != null;
+      _error = null;
+    });
+    try {
+      final res = await auth.api.get('/dashboard');
+      final fresh = Map<String, dynamic>.from(res as Map);
+      await UserDataCache.put(uid, 'dashboard', fresh);
+      if (mounted && _lastUid == uid) {
         setState(() {
-          _error = e.toString();
+          _data = fresh;
           _loading = false;
+          _refreshing = false;
+        });
+      }
+    } catch (e) {
+      if (mounted && _lastUid == uid) {
+        setState(() {
+          // Keep cached data visible if background refresh fails temporarily.
+          _error = _data == null ? e.toString() : null;
+          _loading = false;
+          _refreshing = false;
         });
       }
     }
@@ -60,7 +93,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthController>();
+    final email = context.select<AuthController, String?>((a) => a.email);
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -68,11 +101,17 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           children: [
             const Text('SpendWise AI'),
             Text(
-              auth.email ?? 'Personal Finance Overview',
+              email ?? 'Personal Finance Overview',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.mutedLight),
             ),
           ],
         ),
+        bottom: _refreshing
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
         actions: [
           IconButton(
             tooltip: 'Notifications',
@@ -85,7 +124,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _load,
+            onPressed: () => _load(),
           ),
         ],
       ),
@@ -95,7 +134,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
 
   Widget _buildBody() {
     if (_loading) return const LoadingSkeletonList(count: 5);
-    if (_error != null) return ErrorBannerView(message: _error!, onRetry: _load);
+    if (_error != null) return ErrorBannerView(message: _error!, onRetry: () => _load());
     final data = _data;
     if (data == null) return const EmptyStateView(icon: Icons.dashboard_outlined, title: 'No data yet', message: 'Pull down to refresh.');
 

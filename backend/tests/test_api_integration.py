@@ -52,7 +52,13 @@ def test_new_user_empty_state_no_fabricated_data(client):
     assert dash["snapshot"]["monthly_expenses"] == 0.0
     assert dash["snapshot"]["has_accounts"] is False
     assert dash["financial_health"]["score"] is None
-    assert dash["forecast_preview"]["status"] == "insufficient_data"
+    assert dash["forecast_preview"]["status"] == "deferred"
+
+    dash_fc = client.get("/api/v1/dashboard?include_forecast=true", headers=USER_A).json()
+    assert dash_fc["forecast_preview"]["status"] == "insufficient_data"
+
+    overview = client.get("/api/v1/accounts/overview", headers=USER_A).json()
+    assert overview == {"accounts": [], "assets": [], "liabilities": []}
 
 
 def test_user_data_isolation(client):

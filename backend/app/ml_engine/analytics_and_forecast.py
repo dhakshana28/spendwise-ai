@@ -62,7 +62,11 @@ def _monthly_series(transactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def analyze_spending(transactions: list[dict[str, Any]], months_window: int = 12) -> dict[str, Any]:
+def analyze_spending(
+    transactions: list[dict[str, Any]],
+    months_window: int = 12,
+    include_anomalies: bool = True,
+) -> dict[str, Any]:
     """Compute category breakdowns, monthly trends, recurring/subscription patterns & anomalies."""
     consumption = [t for t in transactions if t.get("transaction_type") == "expense"]
     if not transactions:
@@ -146,7 +150,11 @@ def analyze_spending(transactions: list[dict[str, Any]], months_window: int = 12
             if cat.lower() == "subscriptions":
                 subscriptions.append(entry)
 
-    anomalies = detect_anomalies(consumption)
+    anomalies = (
+        detect_anomalies(consumption)
+        if include_anomalies
+        else {"status": "deferred", "method": "none", "items": [], "note": "Run on Spending Analytics screen."}
+    )
 
     return {
         "has_data": True,

@@ -7,7 +7,14 @@ class AppConstants {
   static const String appName = 'SpendWise AI';
   static const String tagline = 'Smart Loan & Investment Planning';
 
-  /// Build-time environment flag: pass `--dart-define=API_ENV=production` for cloud builds.
+  /// Verified live Render production API base URL (never uses localhost or old URLs).
+  static const String productionApiBaseUrl =
+      'https://spendwise-ai-backend-o84l.onrender.com/api/v1';
+
+  /// Previous misrouted Render hostname to purge if cached in older installs.
+  static const String deprecatedWrongRenderHost = 'spendwise-ai-backend.onrender.com';
+
+  /// Build-time environment flag: defaults to `production` in release builds.
   static const String apiEnv = String.fromEnvironment(
     'API_ENV',
     defaultValue: kReleaseMode ? 'production' : 'development',
@@ -15,9 +22,7 @@ class AppConstants {
 
   static bool get isProduction => apiEnv.toLowerCase() == 'production' || kReleaseMode;
 
-  /// Cloud HTTPS backend URL injected at build time:
-  ///   `flutter build apk --release --dart-define=API_ENV=production --dart-define=API_BASE_URL=https://YOUR-SERVICE.onrender.com/api/v1`
-  /// Never defaults to localhost (`127.0.0.1` or `10.0.2.2`) in production builds.
+  /// Optional override via `--dart-define=API_BASE_URL=...`; defaults to verified production URL.
   static const String configuredApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: '',
@@ -27,9 +32,15 @@ class AppConstants {
     if (configuredApiBaseUrl.trim().isNotEmpty) {
       return configuredApiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     }
-    // Never fall back to localhost/127.0.0.1 in production or release builds.
-    return '';
+    return productionApiBaseUrl;
   }
+
+  /// Firebase Web/Client API key passed at build time via `--dart-define=FIREBASE_WEB_API_KEY=...`.
+  /// Never hardcoded in source control.
+  static const String firebaseWebApiKey = String.fromEnvironment(
+    'FIREBASE_WEB_API_KEY',
+    defaultValue: '',
+  );
 
   static bool isLocalhostUrl(String url) {
     final low = url.toLowerCase();
@@ -38,8 +49,16 @@ class AppConstants {
         low.contains('10.0.2.2');
   }
 
+  static bool isDeprecatedOrInvalidProdUrl(String url) {
+    final low = url.toLowerCase();
+    return isLocalhostUrl(low) ||
+        !low.startsWith('https://') ||
+        low.contains('//$deprecatedWrongRenderHost');
+  }
+
   /// Secure storage keys (never store banking passwords, PINs, or OTPs)
   static const String keyAuthToken = 'sw_auth_token';
+  static const String keyRefreshToken = 'sw_refresh_token';
   static const String keyUserId = 'sw_user_id';
   static const String keyUserEmail = 'sw_user_email';
   static const String keyApiBaseUrl = 'sw_api_base_url';

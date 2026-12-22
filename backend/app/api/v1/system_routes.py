@@ -22,6 +22,7 @@ from app.schemas.profile import (
 from app.security.auth import AuthenticatedUser, get_current_user, get_firebase_app
 from app.services.ledger_service import (
     compute_financial_snapshot,
+    fetch_user_collections_parallel,
     list_accounts,
     list_assets,
     list_liabilities,
@@ -162,12 +163,27 @@ async def update_user_settings(
 @router.get("/dashboard", tags=["Dashboard"])
 async def get_dashboard(
     month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    include_forecast: bool = Query(default=False),
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
-    snapshot = compute_financial_snapshot(store, user.uid, target_month=month)
-    txns = store.list_docs(user.uid, "transactions")
-    spending = analyze_spending(txns, months_window=6)
+    # Single parallel Firestore batch (zero duplicate collection reads)
+    cols, profile_doc = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["financial_accounts", "assets", "liabilities", "transactions", "financial_goals"],
+        include_profile=True,
+    )
+    snapshot = compute_financial_snapshot(
+        store,
+        user.uid,
+        target_month=month,
+        preloaded=cols,
+        preloaded_profile=profile_doc,
+    )
+    txns = cols["transactions"]
+    # Defer expensive IsolationForest fit from critical Home load (runs on /analytics)
+    spending = analyze_spending(txns, months_window=6, include_anomalies=False)
     profile = snapshot.get("profile_estimates") or {}
 
     eff_income = snapshot["monthly_income"] or float(profile.get("monthly_income", 0.0))
@@ -184,9 +200,27 @@ async def get_dashboard(
         preferred_emergency_months=int(profile.get("preferred_emergency_months", 6)),
         expense_growth_pct=spending.get("expense_growth_pct"),
     )
-    forecast = forecast_expenses(txns, horizon_months=3, profile_monthly_income=eff_income)
-    goals = store.list_docs(user.uid, "financial_goals")
-    recent_txns = sorted(txns, key=lambda x: (x.get("transaction_date", ""), x.get("created_at", "")), reverse=True)[:8]
+    # Defer heavy Linear/RandomForest training from Home critical path unless requested
+    if include_forecast:
+        forecast = forecast_expenses(txns, horizon_months=3, profile_monthly_income=eff_income)
+        forecast_preview = {
+            "status": forecast["status"],
+            "selected_model": forecast["selected_model"],
+            "forecasts": forecast["forecasts"],
+        }
+    else:
+        forecast_preview = {
+            "status": "deferred",
+            "selected_model": "none",
+            "forecasts": [],
+        }
+
+    goals = cols["financial_goals"]
+    recent_txns = sorted(
+        txns,
+        key=lambda x: (x.get("transaction_date", ""), x.get("created_at", "")),
+        reverse=True,
+    )[:8]
 
     insights: list[str] = []
     if not snapshot["has_accounts"]:
@@ -213,11 +247,7 @@ async def get_dashboard(
             "monthly_trends": spending.get("monthly_trends", []),
             "expense_growth_pct": spending.get("expense_growth_pct"),
         },
-        "forecast_preview": {
-            "status": forecast["status"],
-            "selected_model": forecast["selected_model"],
-            "forecasts": forecast["forecasts"],
-        },
+        "forecast_preview": forecast_preview,
         "goals_summary": goals[:5],
         "recent_transactions": recent_txns,
         "insights": insights,

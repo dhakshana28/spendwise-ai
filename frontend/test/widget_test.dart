@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:spendwise_ai/core/constants/app_constants.dart';
 import 'package:spendwise_ai/core/network/api_client.dart';
+import 'package:spendwise_ai/core/utils/user_data_cache.dart';
 import 'package:spendwise_ai/core/theme/app_theme.dart';
 import 'package:spendwise_ai/core/utils/formatters.dart';
 import 'package:spendwise_ai/core/validators/validators.dart';
@@ -44,17 +46,35 @@ void main() {
   group('ApiClient URL normalization', () {
     test('ensures /api/v1 is appended once and never duplicated', () {
       expect(
-        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend.onrender.com'),
-        'https://spendwise-ai-backend.onrender.com/api/v1',
+        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend-o84l.onrender.com'),
+        'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
       );
       expect(
-        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend.onrender.com/api/v1/'),
-        'https://spendwise-ai-backend.onrender.com/api/v1',
+        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend-o84l.onrender.com/api/v1/'),
+        'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
       );
       expect(
-        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend.onrender.com/api/v1/api/v1/'),
-        'https://spendwise-ai-backend.onrender.com/api/v1',
+        ApiClient.normalizeBaseUrl('https://spendwise-ai-backend-o84l.onrender.com/api/v1/api/v1/'),
+        'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
       );
+    });
+
+    test('flags localhost, http, and wrong Render URL while allowing live URL', () {
+      expect(AppConstants.isDeprecatedOrInvalidProdUrl('http://127.0.0.1:8000/api/v1'), isTrue);
+      expect(AppConstants.isDeprecatedOrInvalidProdUrl('http://10.0.2.2:8000/api/v1'), isTrue);
+      expect(AppConstants.isDeprecatedOrInvalidProdUrl('https://spendwise-ai-backend.onrender.com/api/v1'), isTrue);
+      expect(AppConstants.isDeprecatedOrInvalidProdUrl(AppConstants.productionApiBaseUrl), isFalse);
+    });
+  });
+
+  group('UserDataCache strict isolation', () {
+    test('never leaks cached data across user UIDs and clears on logout', () async {
+      await UserDataCache.clearAll();
+      await UserDataCache.put('uid_alice', 'dashboard', {'net_worth': 50000});
+      expect(UserDataCache.getMemory('uid_alice', 'dashboard')?['net_worth'], 50000);
+      expect(UserDataCache.getMemory('uid_bob', 'dashboard'), isNull);
+      await UserDataCache.clearAll();
+      expect(UserDataCache.getMemory('uid_alice', 'dashboard'), isNull);
     });
   });
 
