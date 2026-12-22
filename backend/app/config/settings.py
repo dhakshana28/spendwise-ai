@@ -43,7 +43,7 @@ class Settings(BaseSettings):
 
     # Google Gemini API (server-side only)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = Field(default=25.0, gt=0, le=120)
 
     # Document uploads

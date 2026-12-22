@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/app_constants.dart';
 import '../core/network/api_client.dart';
+import '../core/services/notification_service.dart';
 import '../core/utils/user_data_cache.dart';
 
 /// Persisted light/dark/system theme controller.
@@ -320,6 +321,7 @@ class AuthController extends ChangeNotifier {
     await _auth.signOut();
     await UserDataCache.clearForUser(oldUid);
     await UserDataCache.clearAll();
+    await NotificationService.instance.clearForUser(oldUid);
     await storage.delete(key: AppConstants.keyAuthToken);
     await storage.delete(key: AppConstants.keyRefreshToken);
     await storage.delete(key: AppConstants.keyUserId);

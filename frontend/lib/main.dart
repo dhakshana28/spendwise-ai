@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'core/constants/app_constants.dart';
 import 'core/network/api_client.dart';
+import 'core/services/notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/accounts/accounts_screen.dart';
 import 'features/assistant/assistant_screen.dart';
@@ -17,6 +18,7 @@ import 'providers/app_providers.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  await NotificationService.instance.initialize();
   const storage = FlutterSecureStorage();
   final api = ApiClient(secureStorage: storage);
   runApp(

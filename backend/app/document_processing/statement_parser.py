@@ -390,11 +390,11 @@ def parse_pdf_statement(
     bank_hint: str | None = None,
 ) -> StatementParseResult:
     """Extract transactions from digital PDF using PyMuPDF; detect scanned & encrypted PDFs."""
-    import fitz  # PyMuPDF
+    import pymupdf
 
     warnings: list[str] = []
     try:
-        doc = fitz.open(stream=content, filetype="pdf")
+        doc = pymupdf.open(stream=content, filetype="pdf")
     except Exception as exc:
         raise ValueError(f"Corrupted or invalid PDF file: {exc}") from exc
 

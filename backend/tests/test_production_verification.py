@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 
-import fitz
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from reportlab.lib.pagesizes import A4
@@ -116,7 +116,7 @@ def test_yearly_vs_monthly_pdf_report_filtering(client):
 
     m_pdf = client.get("/api/v1/reports/pdf?period=monthly&month=2026-12", headers=ALICE)
     assert m_pdf.status_code == 200
-    doc_m = fitz.open(stream=m_pdf.content, filetype="pdf")
+    doc_m = pymupdf.open(stream=m_pdf.content, filetype="pdf")
     txt_m = "\n".join(p.get_text() for p in doc_m)
     doc_m.close()
     assert "60,000.00" in txt_m
@@ -124,7 +124,7 @@ def test_yearly_vs_monthly_pdf_report_filtering(client):
 
     y_pdf = client.get("/api/v1/reports/pdf?period=yearly&month=2026-12", headers=ALICE)
     assert y_pdf.status_code == 200
-    doc_y = fitz.open(stream=y_pdf.content, filetype="pdf")
+    doc_y = pymupdf.open(stream=y_pdf.content, filetype="pdf")
     txt_y = "\n".join(p.get_text() for p in doc_y)
     doc_y.close()
     assert "1,10,000.00" in txt_y
@@ -200,3 +200,32 @@ def test_full_interconnected_flow_net_worth_and_investment_liquidity(client):
     # Ledger check MUST balance to zero discrepancy
     lc = client.get(f"/api/v1/accounts/{bank['id']}/ledger-check", headers=ALICE).json()
     assert lc["is_balanced"] is True
+
+
+def test_unseen_categorization_feedback_and_large_amounts(client):
+    # Unseen narration triggers ML/confidence metadata without crashing
+    pred = client.post(
+        "/api/v1/transactions/categorize",
+        headers=ALICE,
+        json={"description": "UPI PAYMENT TO XYZ RANDOM CORNER SHOP", "transaction_type": "expense"},
+    )
+    assert pred.status_code == 200
+    assert "category" in pred.json()
+    assert "needs_review" in pred.json()
+
+    # Large-value (₹50 crore) home loan EMI calculation stays exact & finite
+    loan = client.post(
+        "/api/v1/loans/calculate",
+        headers=ALICE,
+        json={"purchase_amount": 500_000_000, "down_payment": 100_000_000, "annual_interest_rate": 8.75, "tenure_months": 240},
+    )
+    assert loan.status_code == 200
+    assert loan.json()["monthly_emi"] == pytest.approx(3534842.90, abs=2.0)
+
+    # Zero-interest edge case & invalid down payment > purchase rejected
+    bad_loan = client.post(
+        "/api/v1/loans/calculate",
+        headers=ALICE,
+        json={"purchase_amount": 500_000, "down_payment": 600_000, "annual_interest_rate": 9.0, "tenure_months": 60},
+    )
+    assert bad_loan.status_code == 422

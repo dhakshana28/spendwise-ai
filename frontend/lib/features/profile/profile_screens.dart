@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/user_data_cache.dart';
 import '../../providers/app_providers.dart';
@@ -35,10 +36,24 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       _error = null;
     });
     try {
-      final res = await context.read<AuthController>().api.get('/notifications') as Map<String, dynamic>;
+      final auth = context.read<AuthController>();
+      final results = await Future.wait([
+        auth.api.get('/notifications'),
+        auth.api.get('/settings'),
+      ]);
+      final res = results[0] as Map<String, dynamic>;
+      final prefs = results[1] as Map<String, dynamic>?;
+      final parsed = List<Map<String, dynamic>>.from(
+        (res['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      );
+      await NotificationService.instance.dispatchAlerts(
+        uid: auth.userId,
+        alerts: parsed,
+        prefs: prefs,
+      );
       if (mounted) {
         setState(() {
-          _items = List<Map<String, dynamic>>.from((res['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+          _items = parsed;
           _loading = false;
         });
       }

@@ -241,11 +241,17 @@ def test_calculators_optimisation_assistant_and_pdf_report(client):
     assert opt.status_code == 200
     assert len(opt.json()["strategies"]) == 6
 
-    ai = client.post(
-        "/api/v1/assistant/message",
-        headers=USER_A,
-        json={"message": "Can I afford a ₹10 lakh car?", "include_financial_context": True, "consent_confirmed": True},
-    )
+    # Force deterministic fallback mode in unit tests (independent of local .env keys)
+    no_key_settings = get_settings().model_copy(update={"gemini_api_key": ""})
+    app.dependency_overrides[get_settings] = lambda: no_key_settings
+    try:
+        ai = client.post(
+            "/api/v1/assistant/message",
+            headers=USER_A,
+            json={"message": "Can I afford a ₹10 lakh car?", "include_financial_context": True, "consent_confirmed": True},
+        )
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
     assert ai.status_code == 200
     assert ai.json()["mode"] == "deterministic_fallback"
     assert "EMI" in ai.json()["reply"]

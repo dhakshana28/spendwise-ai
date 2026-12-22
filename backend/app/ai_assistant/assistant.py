@@ -199,26 +199,50 @@ def generate_assistant_reply(
             "3. Never guarantee investment returns or loan approval.\n"
             "4. Clearly state assumptions, risks, and missing data.\n"
             "5. Do not claim to execute real bank transactions.\n"
-            "6. Keep explanations concise, structured, and easy to act on."
+            "6. Format INR numbers strictly with Indian commas matching VERIFIED_FACTS (1 lakh = ₹1,00,000; 10 lakh = ₹10,00,000).\n"
+            "7. Keep explanations concise, structured, and easy to act on."
         )
         prompt = (
             f"USER_QUESTION:\n{question}\n\n"
             f"VERIFIED_FACTS (authoritative backend calculations; empty if user withheld consent):\n{facts}\n\n"
             "Provide an educational, assumption-transparent response referencing ONLY the verified numbers."
         )
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.gemini_model}:generateContent"
-        )
+        candidate_models: list[str] = []
+        for m in (settings.gemini_model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+            if m and m not in candidate_models:
+                candidate_models.append(m)
+
         payload = {
             "system_instruction": {"parts": [{"text": system_instruction}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
         }
+        headers = {"x-goog-api-key": settings.gemini_api_key}
+        data: dict[str, Any] | None = None
+        used_model = settings.gemini_model
+        last_exc: Exception | None = None
         with httpx.Client(timeout=settings.gemini_timeout_seconds) as client:
-            res = client.post(url, params={"key": settings.gemini_api_key}, json=payload)
-            res.raise_for_status()
-            data = res.json()
+            for model_name in candidate_models:
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model_name}:generateContent"
+                )
+                try:
+                    res = client.post(url, headers=headers, json=payload)
+                    if res.status_code == 404 and model_name != candidate_models[-1]:
+                        logger.warning("Gemini model '%s' returned 404; trying next supported model.", model_name)
+                        continue
+                    res.raise_for_status()
+                    data = res.json()
+                    used_model = model_name
+                    break
+                except httpx.HTTPStatusError as http_exc:
+                    last_exc = http_exc
+                    if http_exc.response.status_code == 404 and model_name != candidate_models[-1]:
+                        continue
+                    raise
+        if data is None:
+            raise last_exc or RuntimeError("No compatible Gemini model responded.")
         candidates = data.get("candidates") or []
         parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
         text = "".join(str(p.get("text", "")) for p in parts).strip()
@@ -227,18 +251,21 @@ def generate_assistant_reply(
         return {
             "reply": text,
             "mode": "gemini",
-            "model": settings.gemini_model,
+            "model": used_model,
             "context_shared": use_context,
             "verified_facts": facts,
             "warning": None,
         }
     except Exception as exc:
-        logger.warning("Gemini request failed (%s); returning deterministic fallback.", type(exc).__name__)
+        detail = type(exc).__name__
+        if hasattr(exc, "response") and getattr(exc, "response", None) is not None:
+            detail = f"{detail} HTTP {exc.response.status_code}"
+        logger.warning("Gemini request failed (%s); returning deterministic fallback.", detail)
         return {
             "reply": _deterministic_fallback(question, facts, use_context),
             "mode": "deterministic_fallback",
             "model": None,
             "context_shared": use_context,
             "verified_facts": facts,
-            "warning": f"AI service temporarily unavailable ({type(exc).__name__}); returned verified calculation summary.",
+            "warning": f"AI service temporarily unavailable ({detail}); returned verified calculation summary.",
         }
