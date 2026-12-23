@@ -12,6 +12,7 @@ class APIModel(BaseModel):
         populate_by_name=True,
         str_strip_whitespace=True,
         use_enum_values=True,
+        allow_inf_nan=False,
     )
 
 

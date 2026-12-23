@@ -59,15 +59,33 @@ async def http_exception_handler(_request: Request, exc: HTTPException):
     )
 
 
+def _sanitize_json_safe(obj):
+    import math
+
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, list):
+        return [_sanitize_json_safe(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_safe(v) for k, v in obj.items()}
+    return obj
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    safe_errors = _sanitize_json_safe(jsonable_encoder(exc.errors()))
+    first_msg = "Please check your entered values and try again."
+    if safe_errors and isinstance(safe_errors[0], dict):
+        raw_msg = str(safe_errors[0].get("msg") or "").strip()
+        if raw_msg:
+            first_msg = raw_msg.removeprefix("Value error, ")
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={
             "error": {
                 "code": "validation_error",
-                "message": "Request validation failed.",
-                "details": jsonable_encoder(exc.errors()),
+                "message": first_msg,
+                "details": safe_errors,
             }
         },
     )

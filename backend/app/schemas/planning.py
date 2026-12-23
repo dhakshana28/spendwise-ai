@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import APIModel
+from app.utils.dates import parse_date_flexible
 
 LoanType = Literal["home", "vehicle", "personal", "education", "custom"]
 CompoundingFreq = Literal["monthly", "quarterly", "half_yearly", "yearly"]
@@ -72,6 +73,12 @@ class LoanAffordabilityRequest(APIModel):
     other_commitments: float = Field(default=0, ge=0, le=100_000_000)
     comfort_emi_ratio_pct: float = Field(default=35.0, ge=5, le=80)
     caution_emi_ratio_pct: float = Field(default=50.0, ge=10, le=90)
+
+    @model_validator(mode="after")
+    def validate_ratios(self):
+        if self.comfort_emi_ratio_pct > self.caution_emi_ratio_pct:
+            raise ValueError("Comfort EMI ratio cannot exceed caution EMI ratio.")
+        return self
 
 
 class FDRequest(APIModel):
@@ -140,6 +147,11 @@ class GoalCreate(APIModel):
     protect_as_emergency_fund: bool = False
     notes: str | None = Field(default=None, max_length=300)
 
+    @field_validator("target_date")
+    @classmethod
+    def check_target_date(cls, value: str) -> str:
+        return parse_date_flexible(value).isoformat()
+
 
 class GoalUpdate(APIModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
@@ -151,6 +163,13 @@ class GoalUpdate(APIModel):
     priority: GoalPriority | None = None
     protect_as_emergency_fund: bool | None = None
     notes: str | None = Field(default=None, max_length=300)
+
+    @field_validator("target_date")
+    @classmethod
+    def check_opt_target_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return parse_date_flexible(value).isoformat()
 
 
 class OptimisationRequest(APIModel):
@@ -216,3 +235,11 @@ class AssistantMessageRequest(APIModel):
     conversation_id: str | None = Field(default=None, max_length=80)
     include_financial_context: bool = True
     consent_confirmed: bool = False
+
+    @field_validator("message")
+    @classmethod
+    def non_blank_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Please enter a message before sending.")
+        return cleaned

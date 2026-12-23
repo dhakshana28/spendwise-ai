@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import Field, model_validator
 
 from app.config.settings import Settings, get_settings
 from app.purchase_planner.break_even_engine import solve_break_even_return
@@ -29,7 +29,7 @@ from app.purchase_planner.strategy_optimizer import (
 )
 from app.purchase_planner.tax_estimation_engine import TaxConfig, tax_metadata
 from app.repositories.store import BaseStore, get_store
-from app.schemas.common import MessageResponse
+from app.schemas.common import APIModel, MessageResponse
 from app.security.auth import AuthenticatedUser, get_current_user
 from app.services.ledger_service import compute_financial_snapshot
 from app.utils.dates import utc_now_iso
@@ -47,7 +47,7 @@ INVESTMENT_PRODUCT_CATALOG = {
 }
 
 
-class TaxPayload(BaseModel):
+class TaxPayload(APIModel):
     tax_slab_percent: float = Field(default=0.0, ge=0.0, le=45.0)
     tax_regime: str = Field(default="new", pattern="^(new|old)$")
     is_senior_citizen: bool = False
@@ -55,7 +55,7 @@ class TaxPayload(BaseModel):
     enable_loan_tax_deductions: bool = False
 
 
-class PurchasePlannerRequest(BaseModel):
+class PurchasePlannerRequest(APIModel):
     purchase_purpose: str = "car"
     purchase_price: float = Field(gt=0)
     additional_purchase_costs: float = Field(default=0.0, ge=0.0)
@@ -108,6 +108,12 @@ class PurchasePlannerRequest(BaseModel):
     custom_shock: dict[str, Any] | None = None
     save_simulation: bool = False
     title: str | None = None
+
+    @model_validator(mode="after")
+    def validate_dp_bounds(self):
+        if self.min_dp_pct > self.max_dp_pct:
+            raise ValueError("Minimum down payment percentage cannot exceed maximum down payment percentage.")
+        return self
 
 
 def _build_inputs(payload: PurchasePlannerRequest, store: BaseStore, uid: str) -> SimulationInputs:
@@ -359,7 +365,7 @@ async def purchase_report_pdf(
     )
 
 
-class ExplainRequest(BaseModel):
+class ExplainRequest(APIModel):
     optimisation_result: dict[str, Any]
     question: str = "Explain why the top feasible strategies are suitable or unsuitable, including risks, taxes, and break-even return."
 

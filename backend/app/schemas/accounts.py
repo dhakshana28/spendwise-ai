@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import APIModel
+from app.utils.dates import parse_date_flexible
 
 AccountType = Literal[
     "savings",
@@ -113,6 +114,17 @@ class TransferCreate(APIModel):
     reference: str | None = Field(default=None, max_length=80)
     idempotency_key: str | None = Field(default=None, max_length=100)
 
+    @field_validator("transfer_date")
+    @classmethod
+    def check_transfer_date(cls, value: str) -> str:
+        return parse_date_flexible(value).isoformat()
+
+    @model_validator(mode="after")
+    def check_distinct_accounts(self):
+        if self.from_account_id == self.to_account_id:
+            raise ValueError("Source and destination accounts must be different.")
+        return self
+
 
 class TransferResponse(APIModel):
     id: str
@@ -157,6 +169,11 @@ class TransactionCreate(APIModel):
     data_source: DataSource = "manual"
     idempotency_key: str | None = Field(default=None, max_length=100)
 
+    @field_validator("transaction_date")
+    @classmethod
+    def check_txn_date(cls, value: str) -> str:
+        return parse_date_flexible(value).isoformat()
+
 
 class TransactionUpdate(APIModel):
     account_id: str | None = Field(default=None, min_length=1, max_length=80)
@@ -178,6 +195,13 @@ class TransactionUpdate(APIModel):
     is_recurring: bool | None = None
     recurring_frequency: Literal["weekly", "monthly", "quarterly", "yearly"] | None = None
     is_essential: bool | None = None
+
+    @field_validator("transaction_date")
+    @classmethod
+    def check_opt_txn_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return parse_date_flexible(value).isoformat()
 
 
 class TransactionResponse(APIModel):

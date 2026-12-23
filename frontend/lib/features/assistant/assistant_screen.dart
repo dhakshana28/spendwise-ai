@@ -12,10 +12,16 @@ class AiAssistantScreen extends StatefulWidget {
 
 class _AiAssistantScreenState extends State<AiAssistantScreen> {
   final _inputCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
   final _messages = <Map<String, dynamic>>[];
+  AuthController? _auth;
+  String? _lastUid;
   String? _conversationId;
   bool _shareContext = true;
   bool _sending = false;
+  int _reqSeq = 0;
+
+  static const int _maxMessageLength = 2000;
 
   static const _prompts = [
     'Can I afford a car?',
@@ -29,19 +35,88 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   ];
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextAuth = context.read<AuthController>();
+    if (!identical(_auth, nextAuth)) {
+      _auth?.removeListener(_onAuthChanged);
+      _auth = nextAuth;
+      _auth!.addListener(_onAuthChanged);
+      _syncUid(nextAuth.userId, fromInit: true);
+    }
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    _syncUid(_auth?.userId, fromInit: false);
+  }
+
+  void _syncUid(String? uid, {required bool fromInit}) {
+    if (uid == _lastUid) return;
+    final switched = _lastUid != null;
+    _lastUid = uid;
+    _reqSeq++; // Invalidates any in-flight AI reply belonging to the previous user.
+    if (switched && !fromInit) {
+      setState(() {
+        _messages.clear();
+        _conversationId = null;
+        _sending = false;
+        _inputCtrl.clear();
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _auth?.removeListener(_onAuthChanged);
     _inputCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  void _clearConversation() {
+    _reqSeq++;
+    setState(() {
+      _messages.clear();
+      _conversationId = null;
+      _sending = false;
+    });
+  }
+
   Future<void> _send([String? preset]) async {
-    final text = (preset ?? _inputCtrl.text).trim();
+    final raw = preset ?? _inputCtrl.text;
+    final text = raw.trim();
     if (text.isEmpty || _sending) return;
+    if (text.length > _maxMessageLength) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please keep your message under 2,000 characters.'),
+        ),
+      );
+      return;
+    }
+
+    final seq = ++_reqSeq;
+    final activeUid = _lastUid;
     _inputCtrl.clear();
     setState(() {
       _messages.add({'role': 'user', 'text': text});
       _sending = true;
     });
+    _scrollToBottom();
+
     try {
       final res =
           await context.read<AuthController>().api.post(
@@ -54,38 +129,49 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                 },
               )
               as Map<String, dynamic>;
+      // Drop stale response if user logged out, switched accounts, or cleared chat.
+      if (!mounted || seq != _reqSeq || _lastUid != activeUid) return;
       _conversationId = res['conversation_id']?.toString();
-      if (mounted) {
-        setState(() {
-          _messages.add({
-            'role': 'assistant',
-            'text': res['reply'].toString(),
-            'mode': res['mode'],
-            'warning': res['warning'],
-          });
-          _sending = false;
+      setState(() {
+        _messages.add({
+          'role': 'assistant',
+          'text': res['reply'].toString(),
+          'mode': res['mode'],
+          'warning': res['warning'],
         });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _messages.add({
-            'role': 'assistant',
-            'text': 'Error: $e',
-            'isError': true,
-          });
-          _sending = false;
+        _sending = false;
+      });
+      _scrollToBottom();
+    } catch (_) {
+      if (!mounted || seq != _reqSeq || _lastUid != activeUid) return;
+      setState(() {
+        _messages.add({
+          'role': 'assistant',
+          'text':
+              'The AI assistant is temporarily unavailable. You can retry or use the financial calculators in Planner.',
+          'mode': 'unavailable',
+          'isError': true,
+          'retryPrompt': text,
         });
-      }
+        _sending = false;
+      });
+      _scrollToBottom();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('AI Financial Assistant'),
         actions: [
+          if (_messages.isNotEmpty)
+            IconButton(
+              tooltip: 'Clear conversation',
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: _clearConversation,
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: Row(
@@ -95,7 +181,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   'Context',
                   style: TextStyle(
                     fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 Switch(
@@ -119,15 +205,13 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.primary.withValues(alpha: 0.12),
+                            color: scheme.primary.withValues(alpha: 0.12),
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
                             Icons.auto_awesome_rounded,
                             size: 40,
-                            color: Theme.of(context).colorScheme.primary,
+                            color: scheme.primary,
                           ),
                         ),
                       ),
@@ -140,10 +224,10 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'All financial numbers come from verified backend calculation engines. Responses clearly indicate whether powered by Gemini AI or deterministic mode.',
+                        'All financial numbers come from verified backend calculation engines. Responses clearly indicate whether powered by Gemini AI, Verified Calculation Mode, or temporarily unavailable.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          color: scheme.onSurfaceVariant,
                           fontSize: 13,
                           height: 1.4,
                         ),
@@ -163,7 +247,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                             trailing: Icon(
                               Icons.arrow_forward_rounded,
                               size: 18,
-                              color: Theme.of(context).colorScheme.primary,
+                              color: scheme.primary,
                             ),
                             onTap: () => _send(p),
                           ),
@@ -172,6 +256,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                     ],
                   )
                 : ListView.builder(
+                    controller: _scrollCtrl,
                     padding: const EdgeInsets.all(16),
                     itemCount: _messages.length + (_sending ? 1 : 0),
                     itemBuilder: (_, i) {
@@ -187,11 +272,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                             decoration: BoxDecoration(
                               color: Theme.of(context).cardColor,
                               borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.outlineVariant,
-                              ),
+                              border: Border.all(color: scheme.outlineVariant),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -201,9 +282,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                   height: 14,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
+                                    color: scheme.primary,
                                   ),
                                 ),
                                 const SizedBox(width: 10),
@@ -218,13 +297,25 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                       }
                       final m = _messages[i];
                       final isUser = m['role'] == 'user';
-                      final isGemini = m['mode'] == 'gemini';
-                      final modeLabel = m['mode'] == null
+                      final mode = m['mode']?.toString();
+                      final isGemini = mode == 'gemini';
+                      final isUnavailable = mode == 'unavailable';
+                      final warning = m['warning']?.toString();
+                      final retryPrompt = m['retryPrompt']?.toString();
+
+                      final modeLabel = mode == null
                           ? null
                           : (isGemini
                                 ? 'Gemini AI'
-                                : 'Verified Calculation Mode');
-                      final scheme = Theme.of(context).colorScheme;
+                                : (isUnavailable
+                                      ? 'AI Service Unavailable'
+                                      : 'Verified Calculation Mode'));
+                      final badgeColor = isGemini
+                          ? AppColors.accent
+                          : (isUnavailable
+                                ? AppColors.warning
+                                : AppColors.info);
+
                       return Align(
                         alignment: isUser
                             ? Alignment.centerRight
@@ -300,31 +391,58 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                     height: 1.45,
                                   ),
                                 ),
+                              if (warning != null && warning.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  warning,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.onSurfaceVariant,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
                               if (modeLabel != null) ...[
                                 const SizedBox(height: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        (isGemini
-                                                ? AppColors.accent
-                                                : AppColors.info)
-                                            .withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                  child: Text(
-                                    modeLabel,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: isGemini
-                                          ? AppColors.accent
-                                          : AppColors.info,
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: badgeColor.withValues(
+                                          alpha: 0.14,
+                                        ),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        modeLabel,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: badgeColor,
+                                        ),
+                                      ),
                                     ),
-                                  ),
+                                    if (retryPrompt != null) ...[
+                                      const SizedBox(width: 8),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                        ),
+                                        onPressed: _sending
+                                            ? null
+                                            : () => _send(retryPrompt),
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ],
                             ],
@@ -343,6 +461,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   Expanded(
                     child: TextField(
                       controller: _inputCtrl,
+                      maxLength: _maxMessageLength,
+                      buildCounter:
+                          (
+                            _, {
+                            required currentLength,
+                            required isFocused,
+                            maxLength,
+                          }) => null,
                       decoration: const InputDecoration(
                         hintText: 'Ask about loans, FD, SIP, SWP...',
                       ),

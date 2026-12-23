@@ -496,15 +496,18 @@ async def assistant_message(
     consent = bool(payload.consent_confirmed or user_settings.get("ai_data_consent"))
     snapshot = compute_financial_snapshot(store, user.uid) if (payload.include_financial_context and consent) else {}
 
+    conv_id = payload.conversation_id or new_id("conv")
+    existing = store.get_doc(user.uid, "ai_conversations", conv_id) or {"id": conv_id, "messages": []}
+    history = list(existing.get("messages") or [])
+
     reply_data = generate_assistant_reply(
         settings=settings,
         question=payload.message,
         snapshot=snapshot,
         include_context=payload.include_financial_context,
         consent_confirmed=consent,
+        conversation_history=history,
     )
-    conv_id = payload.conversation_id or new_id("conv")
-    existing = store.get_doc(user.uid, "ai_conversations", conv_id) or {"id": conv_id, "messages": []}
     existing["messages"].append({"role": "user", "text": payload.message, "timestamp": utc_now_iso()})
     existing["messages"].append({
         "role": "assistant",

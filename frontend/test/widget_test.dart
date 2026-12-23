@@ -16,6 +16,7 @@ import 'package:spendwise_ai/core/utils/formatters.dart';
 import 'package:spendwise_ai/core/utils/user_data_cache.dart';
 import 'package:spendwise_ai/core/validators/validators.dart';
 import 'package:spendwise_ai/features/accounts/accounts_screen.dart';
+import 'package:spendwise_ai/features/assistant/assistant_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
 import 'package:spendwise_ai/features/planner/financial_glossary_screen.dart';
@@ -1237,6 +1238,110 @@ void main() {
           (_) async => throw const SocketException('offline'),
         );
         expect(eNet.code, 'network_error');
+      },
+    );
+  });
+
+  group('Extended Input Validators & AI Assistant Safety', () {
+    test(
+      'AppValidators rejects NaN/Infinity/sci-notation and accepts Indian INR formatting',
+      () {
+        expect(AppValidators.positiveAmount('₹10,00,000.50'), isNull);
+        expect(AppValidators.positiveAmount('NaN'), isNotNull);
+        expect(AppValidators.positiveAmount('Infinity'), isNotNull);
+        expect(AppValidators.positiveAmount('1e5'), isNotNull);
+        expect(AppValidators.positiveAmount('0'), isNotNull);
+        expect(AppValidators.nonNegativeAmount('0'), isNull);
+        expect(AppValidators.interestRate('0'), isNull);
+        expect(AppValidators.interestRate('-5', min: -50, max: 60), isNull);
+        expect(
+          AppValidators.confirmPassword('Pass1234', 'Pass1235'),
+          isNotNull,
+        );
+        expect(AppValidators.isoDate('2026-02-30'), isNotNull);
+        expect(AppValidators.isoDate('2026-12-31'), isNull);
+        expect(
+          AppValidators.transferAmount('60000', availableBalance: 50000),
+          contains('50000'),
+        );
+        expect(
+          AppValidators.downPayment('1200000', purchaseCost: 1000000),
+          isNotNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'AiAssistantScreen shows fallback warning, retry on outage, and clears chat on user switch',
+      (tester) async {
+        var shouldFail = false;
+        final mockHttp = MockClient((req) async {
+          if (shouldFail) return http.Response('', 503);
+          return http.Response(
+            jsonEncode({
+              'conversation_id': 'conv_1',
+              'reply':
+                  'Loan required: ₹7,00,000. Remaining savings: ₹7,00,000.',
+              'mode': 'deterministic_fallback',
+              'warning':
+                  'AI service temporarily unavailable; verified summary shown.',
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+        final api = ApiClient(
+          secureStorage: _FakeSecureStorage(),
+          httpClient: mockHttp,
+          baseUrl: 'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_alice',
+          email: 'alice@example.com',
+        );
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const AiAssistantScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Whitespace-only message does nothing
+        await tester.enterText(find.byType(TextField), '   ');
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('Verified Calculation Mode'), findsNothing);
+
+        // Valid message shows Verified Calculation Mode + warning text
+        await tester.enterText(
+          find.byType(TextField),
+          '10 lakh car with 3 lakh dp',
+        );
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('Verified Calculation Mode'), findsOneWidget);
+        expect(find.textContaining('temporarily unavailable'), findsOneWidget);
+
+        // Outage shows AI Service Unavailable + Retry button
+        shouldFail = true;
+        await tester.enterText(find.byType(TextField), 'Another question');
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('AI Service Unavailable'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Switching user clears previous user's chat completely
+        auth.switchUser('uid_bob', 'bob@example.com');
+        await tester.pumpAndSettle();
+        expect(find.text('Ask SpendWise AI'), findsOneWidget);
+        expect(find.text('Verified Calculation Mode'), findsNothing);
+        expect(tester.takeException(), isNull);
       },
     );
   });
