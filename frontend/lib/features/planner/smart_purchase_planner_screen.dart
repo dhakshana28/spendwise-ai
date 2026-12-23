@@ -29,6 +29,13 @@ class _SmartPurchasePlannerScreenState
   bool _explaining = false;
   bool _exportingPdf = false;
   bool _useActualData = true;
+  bool _loadingResources = false;
+  bool _resourcesLoaded = false;
+  List<Map<String, dynamic>> _userAccounts = [];
+  List<Map<String, dynamic>> _userAssets = [];
+  Set<String> _selectedAccountIds = {};
+  Set<String> _selectedAssetIds = {};
+  Map<String, dynamic>? _userSnapshot;
   String? _error;
 
   // Step 1: Purpose
@@ -208,8 +215,162 @@ class _SmartPurchasePlannerScreenState
       map['discretionary_expenses'] = numOr(_discExpCtrl, 0);
       map['existing_emi'] = numOr(_existingEmiCtrl, 0);
       map['emergency_reserve_required'] = numOr(_emReqCtrl, 0);
+    } else if (_resourcesLoaded) {
+      map['selected_account_ids'] = _selectedAccountIds.toList();
+      map['selected_asset_ids'] = _selectedAssetIds.toList();
     }
     return map;
+  }
+
+  Future<void> _loadUserResources() async {
+    if (_loadingResources) return;
+    setState(() => _loadingResources = true);
+    try {
+      final api = context.read<AuthController>().api;
+      final results = await Future.wait([
+        api.get('/accounts/overview'),
+        api.get('/dashboard'),
+      ]);
+      final ov = Map<String, dynamic>.from(results[0] as Map);
+      final dash = Map<String, dynamic>.from(results[1] as Map);
+      final accs = List<Map<String, dynamic>>.from(
+        (ov['accounts'] as List? ?? []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
+      ).where((a) => a['status'] == null || a['status'] == 'active').toList();
+      final assets =
+          List<Map<String, dynamic>>.from(
+                (ov['assets'] as List? ?? []).map(
+                  (e) => Map<String, dynamic>.from(e as Map),
+                ),
+              )
+              .where((a) => a['is_liquid'] != false && a['has_lock_in'] != true)
+              .toList();
+      final snap = Map<String, dynamic>.from(dash['snapshot'] as Map? ?? {});
+      if (mounted) {
+        setState(() {
+          _userAccounts = accs;
+          _userAssets = assets;
+          _selectedAccountIds = accs.map((a) => a['id'].toString()).toSet();
+          _selectedAssetIds = assets.map((a) => a['id'].toString()).toSet();
+          _userSnapshot = snap;
+          _resourcesLoaded = true;
+          _loadingResources = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingResources = false);
+    }
+  }
+
+  void _prefillOverridesFromActual() {
+    final snap = _userSnapshot ?? {};
+    final selCap = _selectedLiquidTotal();
+    setState(() {
+      _availCapCtrl.text = selCap.toStringAsFixed(0);
+      _incomeCtrl.text = ((snap['monthly_income'] as num?) ?? 0)
+          .toStringAsFixed(0);
+      final ess =
+          ((snap['essential_expenses'] as num?) ??
+                  (snap['monthly_expenses'] as num?) ??
+                  0)
+              .toDouble();
+      final tot = ((snap['monthly_expenses'] as num?) ?? ess).toDouble();
+      _essExpCtrl.text = ess.toStringAsFixed(0);
+      _discExpCtrl.text = (tot - ess)
+          .clamp(0, double.infinity)
+          .toStringAsFixed(0);
+      _existingEmiCtrl.text = ((snap['upcoming_emi_total'] as num?) ?? 0)
+          .toStringAsFixed(0);
+      _emReqCtrl.text =
+          ((ess + ((snap['upcoming_emi_total'] as num?) ?? 0)) * 6)
+              .toStringAsFixed(0);
+      _useActualData = false;
+    });
+  }
+
+  double _selectedLiquidTotal() {
+    var total = 0.0;
+    for (final a in _userAccounts) {
+      if (_selectedAccountIds.contains(a['id'].toString())) {
+        total += ((a['current_balance'] as num?) ?? 0).toDouble();
+      }
+    }
+    for (final ast in _userAssets) {
+      if (_selectedAssetIds.contains(ast['id'].toString())) {
+        total += ((ast['current_value'] as num?) ?? 0).toDouble();
+      }
+    }
+    return total;
+  }
+
+  void _applySavedInputs(Map<String, dynamic> inputs) {
+    setState(() {
+      _purpose = inputs['purchase_purpose']?.toString() ?? _purpose;
+      _priceCtrl.text = (inputs['purchase_price'] ?? 1000000).toString();
+      _extraCostCtrl.text = (inputs['additional_purchase_costs'] ?? 0)
+          .toString();
+      _maintCtrl.text = (inputs['monthly_maintenance_cost'] ?? 0).toString();
+      _rentSavedCtrl.text = (inputs['monthly_rent_saved'] ?? 0).toString();
+      _assetChangeCtrl.text = (inputs['asset_annual_change_pct'] ?? 0)
+          .toString();
+      _horizonYears = (((inputs['horizon_months'] as num?) ?? 60) / 12.0).clamp(
+        1.0,
+        30.0,
+      );
+      _useActualData = inputs['use_actual_user_data'] != false;
+      if (inputs['available_capital'] != null) {
+        _availCapCtrl.text = inputs['available_capital'].toString();
+      }
+      if (inputs['monthly_income'] != null) {
+        _incomeCtrl.text = inputs['monthly_income'].toString();
+      }
+      if (inputs['essential_expenses'] != null) {
+        _essExpCtrl.text = inputs['essential_expenses'].toString();
+      }
+      if (inputs['discretionary_expenses'] != null) {
+        _discExpCtrl.text = inputs['discretionary_expenses'].toString();
+      }
+      if (inputs['existing_emi'] != null) {
+        _existingEmiCtrl.text = inputs['existing_emi'].toString();
+      }
+      if (inputs['emergency_reserve_required'] != null) {
+        _emReqCtrl.text = inputs['emergency_reserve_required'].toString();
+      }
+      _loanType = inputs['loan_type']?.toString() ?? _loanType;
+      _repaymentStruct =
+          inputs['repayment_structure']?.toString() ?? _repaymentStruct;
+      _rateType = inputs['rate_type']?.toString() ?? _rateType;
+      _loanRateCtrl.text = (inputs['loan_annual_rate_pct'] ?? 9.2).toString();
+      _loanTenureMonths = ((inputs['loan_tenure_months'] as num?) ?? 60)
+          .toDouble()
+          .clamp(6.0, 360.0);
+      _procFeeCtrl.text = (inputs['processing_fee_percent'] ?? 0.5).toString();
+      _moratoriumCtrl.text = (inputs['moratorium_months'] ?? 0).toString();
+      _fdRateCtrl.text = (inputs['fd_annual_rate_pct'] ?? 7.0).toString();
+      _rdRateCtrl.text = (inputs['rd_annual_rate_pct'] ?? 6.8).toString();
+      _eqReturnCtrl.text = (inputs['equity_annual_return_pct'] ?? 11.0)
+          .toString();
+      _swpReturnCtrl.text = (inputs['swp_annual_return_pct'] ?? 8.0).toString();
+      _mfClass = inputs['mf_asset_class']?.toString() ?? _mfClass;
+      _surplusPolicy = inputs['surplus_policy']?.toString() ?? _surplusPolicy;
+      _step = 1;
+    });
+  }
+
+  Future<void> _openSavedHistory() async {
+    final api = context.read<AuthController>().api;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _SavedSimulationsSheet(
+        api: api,
+        onLoad: (inputs) {
+          Navigator.pop(ctx);
+          _applySavedInputs(inputs);
+        },
+      ),
+    );
   }
 
   Future<void> _runOptimise({bool save = false}) async {
@@ -313,6 +474,11 @@ class _SmartPurchasePlannerScreenState
       appBar: AppBar(
         title: const Text('Smart Purchase & Wealth Planner'),
         actions: [
+          IconButton(
+            tooltip: 'Saved Simulations',
+            icon: const Icon(Icons.history_rounded),
+            onPressed: _openSavedHistory,
+          ),
           if (_result != null)
             IconButton(
               tooltip: 'Save Simulation',
@@ -559,6 +725,16 @@ class _SmartPurchasePlannerScreenState
   }
 
   Widget _stepResources() {
+    if (_useActualData && !_resourcesLoaded && !_loadingResources) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _useActualData && !_resourcesLoaded) {
+          _loadUserResources();
+        }
+      });
+    }
+    final selTotal = _selectedLiquidTotal();
+    final snap = _userSnapshot;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -567,12 +743,111 @@ class _SmartPurchasePlannerScreenState
           contentPadding: EdgeInsets.zero,
           title: const Text('Use my actual Firestore accounts & profile'),
           subtitle: const Text(
-            'Toggle off to test custom what-if numbers without modifying real records.',
+            'Select which accounts/wallets to include, or switch off for manual overrides without modifying real records.',
           ),
           value: _useActualData,
-          onChanged: (v) => setState(() => _useActualData = v),
+          onChanged: (v) {
+            setState(() => _useActualData = v);
+            if (v && !_resourcesLoaded) _loadUserResources();
+          },
         ),
-        if (!_useActualData) ...[
+        if (_useActualData) ...[
+          if (_loadingResources)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            if (snap != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    'Selected Eligible Capital: ${AppFormatters.inr(selTotal, decimals: false)}\n'
+                    'Income: ${AppFormatters.compactInr(snap['monthly_income'] as num?)}/mo • '
+                    'Expenses: ${AppFormatters.compactInr(snap['monthly_expenses'] as num?)}/mo • '
+                    'Existing EMIs: ${AppFormatters.compactInr(snap['upcoming_emi_total'] as num?)}/mo',
+                    style: const TextStyle(fontSize: 12.5, height: 1.4),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            if (_userAccounts.isNotEmpty) ...[
+              const Text(
+                'Select Accounts & Cash Wallets:',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+              ..._userAccounts.map((acc) {
+                final id = acc['id'].toString();
+                return CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _selectedAccountIds.contains(id),
+                  onChanged: (v) => setState(() {
+                    if (v == true) {
+                      _selectedAccountIds.add(id);
+                    } else {
+                      _selectedAccountIds.remove(id);
+                    }
+                  }),
+                  title: Text(
+                    acc['nickname'].toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '${acc['bank_name']} • ${acc['account_type']}',
+                  ),
+                  secondary: Text(
+                    AppFormatters.compactInr(acc['current_balance'] as num?),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                );
+              }),
+            ],
+            if (_userAssets.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Eligible Liquid Investments (locked-in excluded):',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+              ..._userAssets.map((ast) {
+                final id = ast['id'].toString();
+                return CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _selectedAssetIds.contains(id),
+                  onChanged: (v) => setState(() {
+                    if (v == true) {
+                      _selectedAssetIds.add(id);
+                    } else {
+                      _selectedAssetIds.remove(id);
+                    }
+                  }),
+                  title: Text(
+                    ast['name'].toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(ast['category'].toString()),
+                  secondary: Text(
+                    AppFormatters.compactInr(ast['current_value'] as num?),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                );
+              }),
+            ],
+            if (_userAccounts.isEmpty && _userAssets.isEmpty)
+              const DisclaimerChip(
+                text:
+                    'No saved bank accounts found yet. Add accounts on the Accounts tab or copy to manual overrides below to simulate.',
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _prefillOverridesFromActual,
+              icon: const Icon(Icons.edit_note_rounded, size: 18),
+              label: const Text('Copy to Manual Overrides (What-If Mode)'),
+            ),
+          ],
+        ] else ...[
           const SizedBox(height: 8),
           TextField(
             controller: _availCapCtrl,
@@ -639,6 +914,7 @@ class _SmartPurchasePlannerScreenState
         const SectionHeader(title: 'Loan Structure & Terms'),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _loanType,
           decoration: const InputDecoration(labelText: 'Loan Type'),
           items: const [
@@ -679,6 +955,7 @@ class _SmartPurchasePlannerScreenState
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _repaymentStruct,
           decoration: const InputDecoration(labelText: 'Repayment Structure'),
           items: const [
@@ -716,6 +993,7 @@ class _SmartPurchasePlannerScreenState
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _rateType,
           decoration: const InputDecoration(labelText: 'Interest Rate Type'),
           items: const [
@@ -837,6 +1115,7 @@ class _SmartPurchasePlannerScreenState
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _mfClass,
           decoration: const InputDecoration(labelText: 'Mutual Fund Tax Class'),
           items: const [
@@ -853,6 +1132,7 @@ class _SmartPurchasePlannerScreenState
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _surplusPolicy,
           decoration: const InputDecoration(
             labelText: 'Monthly Surplus Policy (Equal Across Strategies)',
@@ -884,6 +1164,7 @@ class _SmartPurchasePlannerScreenState
           onChanged: (v) => setState(() => _taxSlab = v),
         ),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _taxRegime,
           decoration: const InputDecoration(labelText: 'Tax Regime'),
           items: const [
@@ -989,7 +1270,8 @@ class _SmartPurchasePlannerScreenState
             MetricCard(
               title: 'Feasible Plans',
               value: '${res['feasible_count']} / ${res['total_strategies']}',
-              subtitle: 'Computed in ${res['computation_ms']} ms',
+              subtitle:
+                  'Searched ${(res['search_stats'] as Map?)?['combinations_evaluated'] ?? 0} combos in ${res['computation_ms']} ms',
               icon: Icons.check_circle_outline,
             ),
             MetricCard(
@@ -1248,6 +1530,98 @@ class _SmartPurchasePlannerScreenState
                         ),
                       ),
                     ],
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 4),
+                      title: const Text(
+                        'Detailed Breakdown (Interest, Gains, Principal, Tax)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      children: [
+                        _kv(
+                          'Loan Interest Paid',
+                          AppFormatters.inr(
+                            loan['total_interest'] as num?,
+                            decimals: false,
+                          ),
+                        ),
+                        _kv(
+                          'Upfront Fees',
+                          AppFormatters.inr(
+                            loan['upfront_fees'] as num?,
+                            decimals: false,
+                          ),
+                        ),
+                        _kv(
+                          'Investment Contributions',
+                          AppFormatters.inr(
+                            inv['total_contributions'] as num?,
+                            decimals: false,
+                          ),
+                        ),
+                        _kv(
+                          'Gross Investment Gains',
+                          AppFormatters.inr(
+                            inv['gross_investment_gains'] as num?,
+                            decimals: false,
+                          ),
+                        ),
+                        if (((inv['total_swp_withdrawn'] as num?) ?? 0) >
+                            0) ...[
+                          _kv(
+                            'SWP Return Component',
+                            AppFormatters.inr(
+                              inv['swp_gain_component'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                          _kv(
+                            'SWP Principal Consumed',
+                            AppFormatters.inr(
+                              inv['swp_principal_consumed'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                        ],
+                        _kv(
+                          'Estimated Taxes',
+                          AppFormatters.inr(
+                            inv['total_taxes_estimated'] as num?,
+                            decimals: false,
+                          ),
+                        ),
+                        if (((inv['total_fd_tds_194a'] as num?) ?? 0) > 0)
+                          _kv(
+                            'FD TDS (Sec 194A, separate)',
+                            AppFormatters.inr(
+                              inv['total_fd_tds_194a'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                        if (((inv['loan_tax_savings_old_regime'] as num?) ??
+                                0) >
+                            0)
+                          _kv(
+                            'Old-Regime 24(b)/80E Saved',
+                            AppFormatters.inr(
+                              inv['loan_tax_savings_old_regime'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                        if (be != null &&
+                            be['incremental_wealth_benefit'] != null)
+                          _kv(
+                            'Incremental Benefit vs Cash',
+                            AppFormatters.inr(
+                              be['incremental_wealth_benefit'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -1355,6 +1729,161 @@ class _SmartPurchasePlannerScreenState
                     ),
                   )
                   .toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kv(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SavedSimulationsSheet extends StatefulWidget {
+  const _SavedSimulationsSheet({required this.api, required this.onLoad});
+
+  final dynamic api;
+  final ValueChanged<Map<String, dynamic>> onLoad;
+
+  @override
+  State<_SavedSimulationsSheet> createState() => _SavedSimulationsSheetState();
+}
+
+class _SavedSimulationsSheetState extends State<_SavedSimulationsSheet> {
+  List<Map<String, dynamic>> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res =
+          await widget.api.get('/planner/simulations') as Map<String, dynamic>;
+      final list = List<Map<String, dynamic>>.from(
+        (res['items'] as List? ?? []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _items = list;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _delete(String id) async {
+    final ok = await confirmDestructiveAction(
+      context,
+      title: 'Delete Saved Simulation',
+      message:
+          'Remove this simulation from your history? Your real accounts are unaffected.',
+    );
+    if (!ok || !mounted) return;
+    await widget.api.delete('/planner/simulations/$id');
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.65,
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: SectionHeader(title: 'Saved Simulations'),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: _loading
+                  ? const LoadingSkeletonList(count: 3)
+                  : _error != null
+                  ? ErrorBannerView(message: _error!, onRetry: _load)
+                  : _items.isEmpty
+                  ? const EmptyStateView(
+                      icon: Icons.history_rounded,
+                      title: 'No Saved Simulations',
+                      message:
+                          'Run an optimisation and tap the bookmark icon to save it here.',
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final s = _items[i];
+                        final inputs = Map<String, dynamic>.from(
+                          s['inputs'] as Map? ?? {},
+                        );
+                        return Card(
+                          child: ListTile(
+                            title: Text(
+                              s['title']?.toString() ?? 'Simulation',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              'Feasible: ${s['feasible_count'] ?? 0} • Horizon: ${s['horizon_months'] ?? 0}m',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                color: AppColors.expense,
+                              ),
+                              onPressed: () => _delete(s['id'].toString()),
+                            ),
+                            onTap: inputs.isNotEmpty
+                                ? () => widget.onLoad(inputs)
+                                : null,
+                          ),
+                        );
+                      },
+                    ),
             ),
           ],
         ),

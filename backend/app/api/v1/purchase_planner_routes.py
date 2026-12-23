@@ -60,6 +60,8 @@ class PurchasePlannerRequest(BaseModel):
     purchase_price: float = Field(gt=0)
     additional_purchase_costs: float = Field(default=0.0, ge=0.0)
     use_actual_user_data: bool = True
+    selected_account_ids: list[str] | None = None
+    selected_asset_ids: list[str] | None = None
     available_capital: float | None = Field(default=None, ge=0.0)
     monthly_income: float | None = Field(default=None, ge=0.0)
     essential_expenses: float | None = Field(default=None, ge=0.0)
@@ -115,7 +117,29 @@ def _build_inputs(payload: PurchasePlannerRequest, store: BaseStore, uid: str) -
         snap = compute_financial_snapshot(store, uid)
         profile = snap.get("profile_estimates") or {}
 
-    avail = payload.available_capital if payload.available_capital is not None else float(snap.get("liquid_funds", 0.0))
+    if payload.available_capital is not None:
+        avail = payload.available_capital
+    elif payload.use_actual_user_data and (
+        payload.selected_account_ids is not None or payload.selected_asset_ids is not None
+    ):
+        # Sum ONLY user-selected active accounts/wallets & eligible liquid assets (zero double counting!)
+        total_sel = 0.0
+        if payload.selected_account_ids is not None:
+            wanted_acc = set(payload.selected_account_ids)
+            for acc in store.list_docs(uid, "financial_accounts"):
+                if acc.get("id") in wanted_acc and acc.get("status", "active") == "active":
+                    total_sel += float(acc.get("current_balance_paise", 0)) / 100.0
+        if payload.selected_asset_ids is not None:
+            wanted_asset = set(payload.selected_asset_ids)
+            for asset in store.list_docs(uid, "assets"):
+                if asset.get("id") in wanted_asset and asset.get("is_liquid", True) and not asset.get("has_lock_in", False):
+                    if "current_value_paise" in asset:
+                        total_sel += float(int(asset.get("current_value_paise", 0))) / 100.0
+                    else:
+                        total_sel += float(asset.get("current_value", 0.0))
+        avail = max(0.0, total_sel)
+    else:
+        avail = float(snap.get("liquid_funds", 0.0))
     inc = (
         payload.monthly_income
         if payload.monthly_income is not None

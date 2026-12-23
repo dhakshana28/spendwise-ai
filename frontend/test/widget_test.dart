@@ -16,6 +16,7 @@ import 'package:spendwise_ai/core/validators/validators.dart';
 import 'package:spendwise_ai/features/accounts/accounts_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
+import 'package:spendwise_ai/features/planner/smart_purchase_planner_screen.dart';
 import 'package:spendwise_ai/providers/app_providers.dart';
 import 'package:spendwise_ai/shared/widgets/common_widgets.dart';
 
@@ -774,6 +775,203 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('Spending Breakdown'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Smart Purchase & Wealth Planner wizard tests', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await UserDataCache.clearAll();
+    });
+
+    testWidgets(
+      'Walks all 7 wizard steps, selects Firestore resources & displays separate financial metrics',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (path) {
+            if (path.endsWith('/accounts/overview')) {
+              return {
+                'accounts': [
+                  {
+                    'id': 'acc_sbi',
+                    'nickname': 'SBI Salary',
+                    'bank_name': 'SBI',
+                    'account_type': 'savings',
+                    'current_balance': 800000.0,
+                    'status': 'active',
+                  },
+                ],
+                'assets': [
+                  {
+                    'id': 'ast_mf',
+                    'name': 'Liquid MF',
+                    'category': 'mutual_fund',
+                    'current_value': 200000.0,
+                    'is_liquid': true,
+                    'has_lock_in': false,
+                  },
+                ],
+                'liabilities': [],
+              };
+            }
+            if (path.endsWith('/dashboard')) {
+              return {
+                'snapshot': {
+                  'monthly_income': 110000.0,
+                  'monthly_expenses': 40000.0,
+                  'essential_expenses': 30000.0,
+                  'upcoming_emi_total': 0.0,
+                },
+              };
+            }
+            if (path.endsWith('/planner/purchase/optimise')) {
+              return {
+                'feasible_count': 2,
+                'total_strategies': 13,
+                'total_purchase_cost': 1000000.0,
+                'available_capital': 1000000.0,
+                'computation_ms': 420.5,
+                'search_stats': {
+                  'combinations_evaluated': 196,
+                  'feasible_combinations': 142,
+                },
+                'suggestions_if_infeasible': [],
+                'disclaimer': 'Educational estimates only.',
+                'strategies': [
+                  {
+                    'strategy_key': 'M_grid_optimal',
+                    'strategy_label': 'M. Optimised Allocation (Grid Search)',
+                    'feasible': true,
+                    'is_pareto_efficient': true,
+                    'weighted_score': 82.4,
+                    'violations': [],
+                    'allocation': {
+                      'down_payment': 400000.0,
+                      'emergency_reserve': 200000.0,
+                      'fd_initial': 250000.0,
+                      'lump_sum_initial': 150000.0,
+                      'swp_initial': 0.0,
+                      'residual_cash': 0.0,
+                    },
+                    'loan_summary': {
+                      'monthly_emi': 12514.0,
+                      'effective_apr_pct': 9.42,
+                      'total_interest': 150840.0,
+                      'upfront_fees': 3000.0,
+                      'total_borrowing_cost': 153840.0,
+                    },
+                    'investment_summary': {
+                      'total_contributions': 400000.0,
+                      'gross_investment_gains': 195000.0,
+                      'total_swp_withdrawn': 120000.0,
+                      'swp_gain_component': 20000.0,
+                      'swp_principal_consumed': 100000.0,
+                      'total_taxes_estimated': 18000.0,
+                      'total_fd_tds_194a': 0.0,
+                      'loan_tax_savings_old_regime': 0.0,
+                    },
+                    'outcomes': {
+                      'final_post_tax_net_worth': 4150000.0,
+                      'inflation_adjusted_net_worth': 3100000.0,
+                    },
+                    'break_even': {
+                      'break_even_annual_return_pct': 9.85,
+                      'incremental_wealth_benefit': 45000.0,
+                    },
+                  },
+                ],
+              };
+            }
+            if (path.endsWith('/planner/simulations')) {
+              return {
+                'items': [
+                  {
+                    'id': 'sim_1',
+                    'title': 'Car (₹10,00,000)',
+                    'feasible_count': 9,
+                    'horizon_months': 60,
+                    'inputs': {
+                      'purchase_purpose': 'car',
+                      'purchase_price': 1000000,
+                    },
+                  },
+                ],
+              };
+            }
+            return {'ok': true};
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_plan',
+          email: 'plan@example.com',
+        );
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const SmartPurchasePlannerScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final listScroll = find.byType(Scrollable).last;
+        Future<void> tapBtn(String label) async {
+          await tester.scrollUntilVisible(
+            find.text(label),
+            220,
+            scrollable: listScroll,
+          );
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+
+        // Step 1 -> 2 -> 3 (Funds loads actual accounts & eligible liquid assets)
+        await tapBtn('Continue');
+        await tapBtn('Continue');
+        expect(find.text('SBI Salary'), findsOneWidget);
+        expect(find.text('Liquid MF'), findsOneWidget);
+
+        // Step 3 -> 4 -> 5 -> 6 -> Optimise -> Step 7 Results
+        await tapBtn('Continue');
+        await tapBtn('Continue');
+        await tapBtn('Continue');
+        await tapBtn('Optimise Strategies (A–L)');
+
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('Searched 196 combos'), findsOneWidget);
+        expect(find.text('Pareto'), findsOneWidget);
+
+        // Scroll & expand Detailed Breakdown to verify separate financial metrics
+        final detailFinder = find.text(
+          'Detailed Breakdown (Interest, Gains, Principal, Tax)',
+        );
+        await tester.scrollUntilVisible(
+          detailFinder,
+          300,
+          scrollable: listScroll,
+        );
+        await tester.ensureVisible(detailFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(detailFinder);
+        await tester.pumpAndSettle();
+        expect(find.text('Loan Interest Paid'), findsOneWidget);
+        expect(find.text('Gross Investment Gains'), findsOneWidget);
+        expect(find.text('SWP Principal Consumed'), findsOneWidget);
+        expect(find.text('Incremental Benefit vs Cash'), findsOneWidget);
+
+        // Verify Saved Simulations History sheet opens cleanly
+        await tester.tap(find.byTooltip('Saved Simulations'));
+        await tester.pumpAndSettle();
+        expect(find.text('Car (₹10,00,000)'), findsOneWidget);
       },
     );
   });

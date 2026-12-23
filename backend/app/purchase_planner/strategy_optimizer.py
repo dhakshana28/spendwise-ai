@@ -293,6 +293,170 @@ def _norm(val: float, lo: float, hi: float, invert: bool = False) -> float:
     return 1.0 - score if invert else score
 
 
+def _run_coarse_to_fine_search(
+    inp: SimulationInputs,
+    *,
+    min_dp_pct: float = 0.0,
+    max_dp_pct: float = 100.0,
+    priority_weights: dict[str, float],
+    max_evals: int = 240,
+) -> tuple[AllocationPlan | None, dict[str, Any]]:
+    """Bounded two-stage (coarse-to-fine) grid search over capital allocations.
+
+    Memory-safe for Render Free (512 MB): evaluates candidate dicts in streaming
+    fashion, retaining only top feasible plans — never storing 360-month arrays.
+    """
+    total_cost = max(0.0, inp.purchase_price + inp.additional_purchase_costs)
+    avail = max(0.0, inp.available_capital)
+    em_req = max(0.0, inp.emergency_reserve_required)
+    safe_pool = max(0.0, avail - em_req)
+    monthly_free = max(
+        0.0,
+        inp.monthly_income - inp.essential_expenses - inp.discretionary_expenses - inp.existing_emi,
+    )
+
+    if total_cost <= 0 or avail <= 0:
+        return None, {
+            "combinations_evaluated": 0,
+            "feasible_combinations": 0,
+            "coarse_count": 0,
+            "fine_count": 0,
+            "memory_mode": "bounded_streaming",
+        }
+
+    # Precompute coarse ranges (bounded to stay fast even on 30-year 360m horizons)
+    dp_lo = max(0.0, min(100.0, min_dp_pct))
+    dp_hi = max(dp_lo, min(100.0, max_dp_pct))
+    dp_steps = [dp_lo + (dp_hi - dp_lo) * i / 6.0 for i in range(7)]  # 7 DP ratios
+    # Split of remaining safe deployable capital: (fd_share, equity_share, swp_share)
+    alloc_splits = [
+        (0.0, 0.0, 0.0),      # keep cash
+        (1.0, 0.0, 0.0),      # 100% FD
+        (0.0, 1.0, 0.0),      # 100% Equity MF
+        (0.5, 0.5, 0.0),      # 50/50 FD + MF
+        (0.7, 0.3, 0.0),      # conservative 70/30
+        (0.3, 0.7, 0.0),      # growth 30/70
+        (0.0, 0.0, 0.8),      # SWP EMI support
+        (0.3, 0.3, 0.4),      # hybrid FD + MF + SWP
+    ]
+    monthly_splits = [
+        (0.0, 0.0),                                   # keep surplus per policy
+        (round(min(monthly_free * 0.25, 25_000.0), 0), 0.0),  # SIP focus
+        (0.0, round(min(monthly_free * 0.25, 25_000.0), 0)),  # prepay focus
+    ]
+
+    def _eval_point(
+        dp_pct: float, fd_s: float, eq_s: float, swp_s: float, sip_m: float, prepay_m: float, key: str
+    ) -> tuple[bool, float, AllocationPlan]:
+        dp_val = min(total_cost * dp_pct / 100.0, avail)
+        fees = _estimate_fees(inp, max(0.0, total_cost - dp_val))
+        em_val = min(em_req, max(0.0, avail - dp_val - fees))
+        rem = max(0.0, avail - em_val - dp_val - fees)
+        # Normalise split so sum never exceeds 1.0 (strict conservation)
+        s_tot = fd_s + eq_s + swp_s
+        if s_tot > 1.0:
+            fd_s, eq_s, swp_s = fd_s / s_tot, eq_s / s_tot, swp_s / s_tot
+        plan = AllocationPlan(
+            strategy_key=key,
+            strategy_label="M. Optimised Allocation (Grid Search)",
+            description=(
+                f"Coarse-to-fine search optimum: {dp_pct:.0f}% DP, "
+                f"{fd_s * 100:.0f}% FD / {eq_s * 100:.0f}% Equity / {swp_s * 100:.0f}% SWP of surplus capital."
+            ),
+            down_payment=round(dp_val, 2),
+            emergency_reserve=round(em_val, 2),
+            fd_initial=round(rem * fd_s, 2),
+            fd_mode="cumulative",
+            lump_sum_initial=round(rem * eq_s, 2),
+            swp_initial=round(rem * swp_s, 2),
+            swp_auto_match_emi=swp_s > 0,
+            sip_monthly=sip_m,
+            loan_prepay_monthly=prepay_m,
+            risk_level="Moderate" if eq_s <= 0.5 else "Moderate-High",
+        )
+        res = simulate_plan(inp, plan, include_monthly=False)
+        nw = float(res["outcomes"]["final_post_tax_net_worth"])
+        cost = float(res["loan_summary"]["total_borrowing_cost"])
+        liq = float(res["outcomes"]["ending_liquid_cash"])
+        surv = float(res["outcomes"]["emergency_survival_months"])
+        emi = float(res["loan_summary"]["monthly_emi"])
+        # Quick normalized proxy score scaled to user inputs (avoids retaining full grid)
+        proxy = (
+            priority_weights["net_worth"] * (nw / max(1.0, total_cost + avail))
+            - priority_weights["borrowing_cost"] * (cost / max(1.0, total_cost))
+            - priority_weights["affordability"] * (emi / max(1.0, inp.monthly_income or total_cost))
+            + priority_weights["liquidity"] * (liq / max(1.0, total_cost + avail))
+            + priority_weights["emergency_protection"] * min(1.0, surv / 12.0)
+        )
+        return bool(res["feasible"]), proxy, plan
+
+    # Stage 1: Coarse grid (up to 7 * 8 * 3 = 168 candidates)
+    coarse_budget = min(168, max(24, int(max_evals * 0.7)))
+    seen_sigs: set[tuple[int, int, int, int, int, int]] = set()
+    top_seeds: list[tuple[bool, float, tuple[float, float, float, float, float, float], AllocationPlan]] = []
+    coarse_count = 0
+    feasible_count = 0
+
+    for dp_pct in dp_steps:
+        for fd_s, eq_s, swp_s in alloc_splits:
+            for sip_m, prepay_m in monthly_splits:
+                if coarse_count >= coarse_budget:
+                    break
+                sig = (round(dp_pct), round(fd_s * 100), round(eq_s * 100), round(swp_s * 100), round(sip_m), round(prepay_m))
+                if sig in seen_sigs:
+                    continue
+                seen_sigs.add(sig)
+                feas, score, plan = _eval_point(dp_pct, fd_s, eq_s, swp_s, sip_m, prepay_m, f"grid_c_{coarse_count}")
+                coarse_count += 1
+                if feas:
+                    feasible_count += 1
+                if len(top_seeds) < 6 or (feas, score) > (top_seeds[-1][0], top_seeds[-1][1]):
+                    top_seeds.append((feas, score, (dp_pct, fd_s, eq_s, swp_s, sip_m, prepay_m), plan))
+                    top_seeds.sort(key=lambda x: (x[0], x[1]), reverse=True)
+                    if len(top_seeds) > 6:
+                        top_seeds.pop()
+
+    # Stage 2: Fine refinement around top 3 coarse seeds (bounded to remaining budget)
+    fine_budget = max(0, max_evals - coarse_count)
+    fine_count = 0
+    best_entry = top_seeds[0] if top_seeds else None
+
+    for _, _, seed_params, _ in top_seeds[:3]:
+        s_dp, s_fd, s_eq, s_swp, s_sip, s_pre = seed_params
+        for d_dp in (-8.0, -4.0, 4.0, 8.0):
+            for d_split in (-0.15, 0.0, 0.15):
+                if fine_count >= fine_budget:
+                    break
+                n_dp = max(dp_lo, min(dp_hi, s_dp + d_dp))
+                n_fd = max(0.0, min(1.0, s_fd + d_split))
+                n_eq = max(0.0, min(1.0, s_eq - d_split))
+                n_swp = s_swp
+                sig = (round(n_dp), round(n_fd * 100), round(n_eq * 100), round(n_swp * 100), round(s_sip), round(s_pre))
+                if sig in seen_sigs:
+                    continue
+                seen_sigs.add(sig)
+                feas, score, plan = _eval_point(n_dp, n_fd, n_eq, n_swp, s_sip, s_pre, f"grid_f_{fine_count}")
+                fine_count += 1
+                if feas:
+                    feasible_count += 1
+                if best_entry is None or (feas, score) > (best_entry[0], best_entry[1]):
+                    best_entry = (feas, score, (n_dp, n_fd, n_eq, n_swp, s_sip, s_pre), plan)
+
+    stats = {
+        "combinations_evaluated": coarse_count + fine_count,
+        "feasible_combinations": feasible_count,
+        "coarse_count": coarse_count,
+        "fine_count": fine_count,
+        "safe_deployable_pool": round(safe_pool, 2),
+        "memory_mode": "bounded_streaming",
+    }
+    if best_entry is None:
+        return None, stats
+    win_plan = best_entry[3]
+    win_plan.strategy_key = "M_grid_optimal"
+    return win_plan, stats
+
+
 def optimise_capital_allocation(
     inp: SimulationInputs,
     *,
@@ -302,8 +466,10 @@ def optimise_capital_allocation(
     max_dp_pct: float = 100.0,
     include_stress: bool = True,
     include_break_even: bool = True,
+    enable_grid_search: bool = True,
+    max_grid_evals: int = 240,
 ) -> dict[str, Any]:
-    """Run full constrained simulation, stress scoring, break-even, Pareto & weighted ranking."""
+    """Run full constrained simulation, coarse-to-fine grid search, stress scoring, break-even & Pareto ranking."""
     t0 = time.perf_counter()
     weights = dict(DEFAULT_PRIORITY_WEIGHTS)
     if priority_weights:
@@ -320,6 +486,20 @@ def optimise_capital_allocation(
         max_dp_pct=max_dp_pct,
     )
     baseline_plan = plans[0]  # A. Full Cash Purchase
+
+    search_stats: dict[str, Any] = {"combinations_evaluated": 0, "feasible_combinations": 0, "coarse_count": 0, "fine_count": 0, "memory_mode": "templates_only"}
+    if enable_grid_search:
+        # Bound evaluation budget automatically on long 30-year simulations to stay snappy on Render Free
+        eff_budget = min(max_grid_evals, 110 if inp.horizon_months >= 240 else max_grid_evals)
+        best_grid_plan, search_stats = _run_coarse_to_fine_search(
+            inp,
+            min_dp_pct=min_dp_pct,
+            max_dp_pct=max_dp_pct,
+            priority_weights=weights,
+            max_evals=eff_budget,
+        )
+        if best_grid_plan is not None:
+            plans.append(best_grid_plan)
 
     strategies: list[dict[str, Any]] = []
     for plan in plans:
@@ -409,6 +589,7 @@ def optimise_capital_allocation(
         "priority_weights": {k: round(v, 3) for k, v in weights.items()},
         "feasible_count": len(feasible),
         "total_strategies": len(strategies),
+        "search_stats": search_stats,
         "best_by_criterion": badges,
         "pareto_strategies": [s["strategy_key"] for s in strategies if s["is_pareto_efficient"]],
         "suggestions_if_infeasible": suggestions,

@@ -485,13 +485,13 @@ def simulate_plan(
     gross_investments_end = fd_bal + lump_bal + sip_bal + swp_bal + rd_bal + sip_pool
     net_investments_end = max(0.0, gross_investments_end - est_terminal_mf_tax - est_terminal_rd_tax)
     total_liquid_end = cash_bal + em_bal
-    total_contributions = fd_cost_basis + lump_cost_basis + sip_cost_basis + rd_cost_basis + swp_cost_basis
+    total_contributions = fd_cost_basis + lump_cost_basis + sip_cost_basis + rd_cost_basis + max(0.0, plan.swp_initial)
     gross_inv_gains = (
         total_fd_gross_interest
         + (lump_bal - lump_cost_basis)
         + (sip_bal - sip_cost_basis)
         + (rd_bal - rd_cost_basis)
-        + (swp_bal + total_swp_withdrawn - swp_cost_basis)
+        + (swp_bal + total_swp_withdrawn - max(0.0, plan.swp_initial))
     )
     # Invariant: distinguish true post-tax net worth (never hide future tax drag!)
     final_nw = total_liquid_end + net_investments_end + asset_value - debt_remaining

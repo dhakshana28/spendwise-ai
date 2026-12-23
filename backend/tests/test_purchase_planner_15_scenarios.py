@@ -310,7 +310,8 @@ def test_scenario_15_30_year_simulation_fast():
         asset_annual_change_pct=5.0,
     )
     res = optimise_capital_allocation(inp, include_stress=False, include_break_even=False)
-    assert res["computation_ms"] < 2000
+    assert res["computation_ms"] < 5000
+    assert res["search_stats"]["combinations_evaluated"] >= 50
     assert len(res["strategies"][0]["yearly_summary"]) == 30
 
 
