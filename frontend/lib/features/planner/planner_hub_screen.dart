@@ -625,6 +625,9 @@ class _InvestmentCalculatorsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.select<ExperienceController, String>(
+      (e) => e.languageCode,
+    );
     final labels = {
       'fd': 'Principal',
       'rd': 'Monthly Deposit',
@@ -633,7 +636,7 @@ class _InvestmentCalculatorsScreenState
       'lumpsum': 'Lump Sum',
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('Investment Calculators')),
+      appBar: AppBar(title: Text(AppStrings.t(lang, 'calcTitle'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

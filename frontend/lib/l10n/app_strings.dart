@@ -1,7 +1,9 @@
 /// Lightweight offline English + Tamil string accessor synced with `app_en.arb` / `app_ta.arb`.
-/// Preserves widely recognised abbreviations (EMI, FD, RD, SIP, SWP, APR).
+/// Preserves widely recognised abbreviations (EMI, FD, RD, SIP, SWP, APR, AI).
 class AppStrings {
   AppStrings._();
+
+  static int get keyCount => _values['en']!.length;
 
   static const Map<String, Map<String, String>> _values = {
     'en': {
@@ -32,6 +34,38 @@ class AppStrings {
       'profileTitle': 'Profile & Settings',
       'languageLabel': 'App Language',
       'modeLabel': 'Planning Experience Mode',
+      'stepPurpose': 'Purpose',
+      'stepCost': 'Cost',
+      'stepMoney': 'Money',
+      'stepPayment': 'Payment',
+      'stepGrow': 'Grow',
+      'stepPriority': 'Priority',
+      'stepPlans': 'Plans',
+      'btnBack': 'Back',
+      'btnContinue': 'Continue',
+      'btnComparePlans': 'Compare My Plans',
+      'btnSaveDraft': 'Save Draft',
+      'btnRestoreDraft': 'Restore',
+      'btnReset': 'Reset',
+      'draftBanner': 'Continue from your saved draft?',
+      'whatIfTitle': 'Try "What-If" Changes',
+      'whatIfUpdating':
+          'Updating plan with your new values — showing previous result temporarily.',
+      'whatIfFailed':
+          'Could not update with new values. Showing the last verified result.',
+      'qaPayToday': 'How much do I pay today?',
+      'qaBorrow': 'How much do I borrow?',
+      'qaMonthlyEmi': 'Monthly loan payment (EMI)?',
+      'qaEmiFunding': 'How is the monthly EMI funded?',
+      'qaTotalInterest': 'Total loan interest?',
+      'qaInvGains': 'Investment gains (before tax)?',
+      'qaPrincipalWithdrawn': 'Original money withdrawn (SWP)?',
+      'qaRemainingSavings': 'Remaining savings (liquid cash)?',
+      'qaEmergency': 'Emergency money set aside?',
+      'qaIncrementalBenefit': 'Difference vs paying fully with savings',
+      'qaNetWorth': 'Projected net worth',
+      'calcTitle': 'Investment Calculators',
+      'calcBtn': 'Calculate Projection',
     },
     'ta': {
       'navHome': 'முகப்பு',
@@ -61,6 +95,38 @@ class AppStrings {
       'profileTitle': 'சுயவிவரம் & அமைப்புகள்',
       'languageLabel': 'பயன்பாட்டு மொழி',
       'modeLabel': 'திட்டமிடல் முறை',
+      'stepPurpose': 'நோக்கம்',
+      'stepCost': 'விலை',
+      'stepMoney': 'பணம்',
+      'stepPayment': 'கட்டணம்',
+      'stepGrow': 'வளர்ச்சி',
+      'stepPriority': 'முன்னுரிமை',
+      'stepPlans': 'திட்டங்கள்',
+      'btnBack': 'பின்செல்',
+      'btnContinue': 'தொடரவும்',
+      'btnComparePlans': 'திட்டங்களை ஒப்பிடு',
+      'btnSaveDraft': 'வரைவை சேமி',
+      'btnRestoreDraft': 'மீட்டெடு',
+      'btnReset': 'மீட்டமை',
+      'draftBanner': 'சேமித்த வரைவிலிருந்து தொடரவா?',
+      'whatIfTitle': '"என்ன ஆகும்?" மாற்றங்களை முயற்சி',
+      'whatIfUpdating':
+          'புதிய மதிப்புகளுடன் புதுப்பிக்கப்படுகிறது — முந்தைய முடிவு தற்காலிகமாக காட்டப்படுகிறது.',
+      'whatIfFailed':
+          'புதிய மதிப்புகளுடன் புதுப்பிக்க முடியவில்லை. கடைசி சரிபார்க்கப்பட்ட முடிவு காட்டப்படுகிறது.',
+      'qaPayToday': 'இன்று எவ்வளவு செலுத்த வேண்டும்?',
+      'qaBorrow': 'எவ்வளவு கடன் வாங்க வேண்டும்?',
+      'qaMonthlyEmi': 'மாதாந்திர கடன் தவணை (EMI)?',
+      'qaEmiFunding': 'மாத EMI எதிலிருந்து செலுத்தப்படுகிறது?',
+      'qaTotalInterest': 'மொத்த கடன் வட்டி?',
+      'qaInvGains': 'முதலீட்டு லாபம் (வரிக்கு முன்)?',
+      'qaPrincipalWithdrawn': 'திரும்ப எடுத்த அசல் தொகை (SWP)?',
+      'qaRemainingSavings': 'மீதமுள்ள சேமிப்பு (பணம்)?',
+      'qaEmergency': 'அவசர கால சேமிப்பு?',
+      'qaIncrementalBenefit': 'முழு ரொக்கக் கொள்முதலை விட வித்தியாசம்',
+      'qaNetWorth': 'கணிக்கப்பட்ட நிகர மதிப்பு',
+      'calcTitle': 'முதலீட்டு கணக்கீட்டாளர்கள்',
+      'calcBtn': 'மதிப்பீட்டை கணக்கிடு',
     },
   };
 

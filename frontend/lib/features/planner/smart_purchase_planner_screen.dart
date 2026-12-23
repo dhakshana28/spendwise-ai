@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_chart/fl_chart.dart';
@@ -7,11 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/content/financial_glossary.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/user_data_cache.dart';
+import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 
@@ -137,10 +137,13 @@ class _SmartPurchasePlannerScreenState
   final Set<String> _beginnerGoals = {'balanced'};
 
   // Draft & What-If state
-  static const String _draftKey = 'sw_planner_draft_v1';
+  // UID-isolated draft & What-If state
+  AuthController? _auth;
+  String? _lastUid;
   Timer? _whatIfDebounce;
   int _whatIfSeq = 0;
   bool _whatIfUpdating = false;
+  String? _whatIfError;
   double? _baseLoanRate;
   double? _baseTenureMonths;
   double? _baseEqReturn;
@@ -152,50 +155,91 @@ class _SmartPurchasePlannerScreenState
   int _selectedStratIdx = 0;
 
   @override
-  void initState() {
-    super.initState();
-    _checkDraft();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextAuth = context.read<AuthController>();
+    if (!identical(_auth, nextAuth)) {
+      _auth?.removeListener(_onAuthChanged);
+      _auth = nextAuth;
+      _auth!.addListener(_onAuthChanged);
+      _syncUid(nextAuth.userId, fromInit: true);
+    }
   }
 
-  Future<void> _checkDraft() async {
-    final sp = await SharedPreferences.getInstance();
-    if (mounted) {
-      setState(() => _hasSavedDraft = sp.containsKey(_draftKey));
+  void _onAuthChanged() {
+    if (!mounted) return;
+    _syncUid(_auth?.userId, fromInit: false);
+  }
+
+  void _syncUid(String? uid, {required bool fromInit}) {
+    if (uid == _lastUid) return;
+    final switched = _lastUid != null;
+    _lastUid = uid;
+    _whatIfDebounce?.cancel();
+    _whatIfSeq++;
+    if (switched && !fromInit) {
+      setState(() {
+        _result = null;
+        _explanation = null;
+        _userAccounts = [];
+        _userAssets = [];
+        _selectedAccountIds = {};
+        _selectedAssetIds = {};
+        _userSnapshot = null;
+        _resourcesLoaded = false;
+        _hasSavedDraft = false;
+        _whatIfUpdating = false;
+        _whatIfError = null;
+        _step = 0;
+      });
+    }
+    _checkDraft(uid);
+  }
+
+  Future<void> _checkDraft([String? targetUid]) async {
+    final uid = targetUid ?? _auth?.userId;
+    final exists = await UserDataCache.hasPlannerDraft(uid);
+    if (mounted && _lastUid == uid) {
+      setState(() => _hasSavedDraft = exists);
     }
   }
 
   Future<void> _saveDraft() async {
-    final sp = await SharedPreferences.getInstance();
-    await sp.setString(_draftKey, jsonEncode(_buildPayload()));
-    if (mounted) {
+    final uid = _auth?.userId;
+    if (uid == null || uid.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please sign in before saving a private draft.'),
+        ),
+      );
+      return;
+    }
+    await UserDataCache.savePlannerDraft(uid, _buildPayload());
+    if (mounted && _lastUid == uid) {
       setState(() => _hasSavedDraft = true);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Draft saved on this device. Resume anytime.'),
+          content: Text('Draft saved privately for your account.'),
         ),
       );
     }
   }
 
   Future<void> _restoreDraft() async {
-    final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString(_draftKey);
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-      _applySavedInputs(map);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Saved draft restored.')));
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not read saved draft.')),
-        );
-      }
+    final uid = _auth?.userId;
+    final map = await UserDataCache.loadPlannerDraft(uid);
+    if (!mounted) return;
+    if (map == null) {
+      setState(() => _hasSavedDraft = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No draft found for this account.')),
+      );
+      return;
     }
+    _applySavedInputs(map);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Saved draft restored.')));
   }
 
   void _syncWeightsFromBeginnerGoals() {
@@ -265,7 +309,10 @@ class _SmartPurchasePlannerScreenState
   void _scheduleWhatIf() {
     _whatIfDebounce?.cancel();
     final seq = ++_whatIfSeq;
-    setState(() => _whatIfUpdating = true);
+    setState(() {
+      _whatIfUpdating = true;
+      _whatIfError = null;
+    });
     _whatIfDebounce = Timer(const Duration(milliseconds: 350), () async {
       try {
         final res = await context.read<AuthController>().api.post(
@@ -277,12 +324,13 @@ class _SmartPurchasePlannerScreenState
           _result = Map<String, dynamic>.from(res as Map);
           _selectedStratIdx = 0;
           _whatIfUpdating = false;
+          _whatIfError = null;
         });
       } catch (e) {
         if (!mounted || seq != _whatIfSeq) return;
         setState(() {
           _whatIfUpdating = false;
-          _error = e.toString();
+          _whatIfError = e.toString();
         });
       }
     });
@@ -304,6 +352,7 @@ class _SmartPurchasePlannerScreenState
 
   @override
   void dispose() {
+    _auth?.removeListener(_onAuthChanged);
     _whatIfDebounce?.cancel();
     for (final c in [
       _priceCtrl,
@@ -635,15 +684,16 @@ class _SmartPurchasePlannerScreenState
   Widget build(BuildContext context) {
     final exp = context.watch<ExperienceController>();
     final isAdv = exp.isAdvancedMode;
+    final lang = exp.languageCode;
     final scheme = Theme.of(context).colorScheme;
-    const titles = [
-      'Purpose',
-      'Cost',
-      'Money',
-      'Payment',
-      'Grow',
-      'Priority',
-      'Plans',
+    final titles = [
+      AppStrings.t(lang, 'stepPurpose'),
+      AppStrings.t(lang, 'stepCost'),
+      AppStrings.t(lang, 'stepMoney'),
+      AppStrings.t(lang, 'stepPayment'),
+      AppStrings.t(lang, 'stepGrow'),
+      AppStrings.t(lang, 'stepPriority'),
+      AppStrings.t(lang, 'stepPlans'),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -652,7 +702,7 @@ class _SmartPurchasePlannerScreenState
         ),
         actions: [
           IconButton(
-            tooltip: 'Save Draft',
+            tooltip: AppStrings.t(lang, 'btnSaveDraft'),
             icon: const Icon(Icons.save_outlined),
             onPressed: _saveDraft,
           ),
@@ -742,16 +792,16 @@ class _SmartPurchasePlannerScreenState
                 child: ListTile(
                   dense: true,
                   leading: Icon(Icons.restore_rounded, color: scheme.primary),
-                  title: const Text(
-                    'Continue from your saved draft?',
-                    style: TextStyle(
+                  title: Text(
+                    AppStrings.t(lang, 'draftBanner'),
+                    style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   trailing: TextButton(
                     onPressed: _restoreDraft,
-                    child: const Text('Restore'),
+                    child: Text(AppStrings.t(lang, 'btnRestoreDraft')),
                   ),
                 ),
               ),
@@ -768,7 +818,7 @@ class _SmartPurchasePlannerScreenState
                   ),
                   const SizedBox(height: 12),
                 ],
-                _buildStepContent(isAdv),
+                _buildStepContent(isAdv, lang),
                 const SizedBox(height: 20),
                 if (_step < 6)
                   Row(
@@ -777,7 +827,7 @@ class _SmartPurchasePlannerScreenState
                         Expanded(
                           child: OutlinedButton(
                             onPressed: () => setState(() => _step--),
-                            child: const Text('Back'),
+                            child: Text(AppStrings.t(lang, 'btnBack')),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -808,10 +858,13 @@ class _SmartPurchasePlannerScreenState
                                 )
                               : Text(
                                   _step < 5
-                                      ? 'Continue'
+                                      ? AppStrings.t(lang, 'btnContinue')
                                       : (isAdv
                                             ? 'Optimise Strategies (A–L)'
-                                            : 'Compare My Plans'),
+                                            : AppStrings.t(
+                                                lang,
+                                                'btnComparePlans',
+                                              )),
                                 ),
                         ),
                       ),
@@ -825,7 +878,7 @@ class _SmartPurchasePlannerScreenState
     );
   }
 
-  Widget _buildStepContent(bool isAdv) {
+  Widget _buildStepContent(bool isAdv, String lang) {
     return switch (_step) {
       0 => _stepPurpose(),
       1 => _stepDetails(isAdv),
@@ -833,7 +886,7 @@ class _SmartPurchasePlannerScreenState
       3 => _stepLoan(isAdv),
       4 => _stepInvestments(isAdv),
       5 => _stepPriorities(isAdv),
-      _ => _stepResults(isAdv),
+      _ => _stepResults(isAdv, lang),
     };
   }
 
@@ -1717,7 +1770,7 @@ class _SmartPurchasePlannerScreenState
     );
   }
 
-  Widget _stepResults(bool isAdv) {
+  Widget _stepResults(bool isAdv, String lang) {
     final res = _result;
     if (res == null) {
       return const EmptyStateView(
@@ -1745,15 +1798,92 @@ class _SmartPurchasePlannerScreenState
         .clamp(0.0, 24.0);
     final selAlloc = selected?['allocation'] as Map? ?? {};
     final selLoan = selected?['loan_summary'] as Map? ?? {};
+    final selInv = selected?['investment_summary'] as Map? ?? {};
     final selOut = selected?['outcomes'] as Map? ?? {};
+    final selBe = selected?['break_even'] as Map?;
     final selFeas = selected?['feasible'] == true;
     final totalCost = ((res['total_purchase_cost'] as num?) ?? 0).toDouble();
     final selDp = ((selAlloc['down_payment'] as num?) ?? 0).toDouble();
-    final selBorrow = (totalCost - selDp).clamp(0.0, double.infinity);
+    final selBorrow =
+        ((selAlloc['loan_principal'] as num?) ??
+                (totalCost - selDp).clamp(0.0, double.infinity))
+            .toDouble();
+    final selEmi = ((selLoan['monthly_emi'] as num?) ?? 0).toDouble();
+    final selFdNet = ((selInv['total_fd_payouts_net'] as num?) ?? 0).toDouble();
+    final selSwp = ((selInv['total_swp_withdrawn'] as num?) ?? 0).toDouble();
+    final selEmiFunding = selEmi <= 0
+        ? 'No loan EMI needed'
+        : (selFdNet > 0 && selSwp > 0
+              ? 'Income + FD payouts + SWP withdrawals'
+              : (selFdNet > 0
+                    ? 'Income + FD interest payouts'
+                    : (selSwp > 0
+                          ? 'Income + SWP withdrawals'
+                          : 'Regular monthly income & cash')));
+    final selIncBenefit = (selBe?['incremental_wealth_benefit'] as num?)
+        ?.toDouble();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_whatIfUpdating)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Card(
+              color: AppColors.info.withValues(alpha: 0.12),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        AppStrings.t(lang, 'whatIfUpdating'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (!_whatIfUpdating && _whatIfError != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Card(
+              color: AppColors.warning.withValues(alpha: 0.14),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(
+                  Icons.warning_amber_rounded,
+                  color: AppColors.warning,
+                ),
+                title: Text(
+                  AppStrings.t(lang, 'whatIfFailed'),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  _whatIfError!,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                trailing: TextButton(
+                  onPressed: _scheduleWhatIf,
+                  child: const Text('Retry'),
+                ),
+              ),
+            ),
+          ),
         MetricGrid(
           children: [
             MetricCard(
@@ -1777,107 +1907,140 @@ class _SmartPurchasePlannerScreenState
         ),
         const SizedBox(height: 12),
 
-        // Plain-English Q&A Summary Card for selected plan
+        // Plain-English Q&A Summary Card for selected plan (dimmed while recalculating)
         if (selected != null) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          isAdv
-                              ? selected['strategy_label'].toString()
-                              : _friendlyStrategyName(selected),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
+          Opacity(
+            opacity: _whatIfUpdating ? 0.55 : 1.0,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            isAdv
+                                ? selected['strategy_label'].toString()
+                                : _friendlyStrategyName(selected),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
                           ),
                         ),
-                      ),
-                      Icon(
-                        selFeas
-                            ? Icons.verified_user_outlined
-                            : Icons.cancel_outlined,
-                        color: selFeas ? AppColors.income : AppColors.expense,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        selFeas ? 'Safe fit' : 'Blocked',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                        Icon(
+                          selFeas
+                              ? Icons.verified_user_outlined
+                              : Icons.cancel_outlined,
                           color: selFeas ? AppColors.income : AppColors.expense,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          selFeas ? 'Safe fit' : 'Blocked',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: selFeas
+                                ? AppColors.income
+                                : AppColors.expense,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _kv(
+                      AppStrings.t(lang, 'qaPayToday'),
+                      AppFormatters.inr(selDp, decimals: false),
+                    ),
+                    _kv(
+                      AppStrings.t(lang, 'qaBorrow'),
+                      AppFormatters.inr(selBorrow, decimals: false),
+                    ),
+                    _kv(
+                      AppStrings.t(lang, 'qaMonthlyEmi'),
+                      AppFormatters.inr(selEmi, decimals: false),
+                    ),
+                    _kv(AppStrings.t(lang, 'qaEmiFunding'), selEmiFunding),
+                    _kv(
+                      AppStrings.t(lang, 'qaTotalInterest'),
+                      AppFormatters.inr(
+                        selLoan['total_interest'] as num?,
+                        decimals: false,
+                      ),
+                    ),
+                    _kv(
+                      AppStrings.t(lang, 'qaInvGains'),
+                      AppFormatters.inr(
+                        selInv['gross_investment_gains'] as num?,
+                        decimals: false,
+                      ),
+                    ),
+                    if (selSwp > 0)
+                      _kv(
+                        AppStrings.t(lang, 'qaPrincipalWithdrawn'),
+                        AppFormatters.inr(
+                          selInv['swp_principal_consumed'] as num?,
+                          decimals: false,
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  _kv(
-                    'How much do I pay today?',
-                    AppFormatters.inr(selDp, decimals: false),
-                  ),
-                  _kv(
-                    'How much do I borrow?',
-                    AppFormatters.inr(selBorrow, decimals: false),
-                  ),
-                  _kv(
-                    'Monthly loan payment (EMI)?',
-                    AppFormatters.inr(
-                      selLoan['monthly_emi'] as num?,
-                      decimals: false,
+                    _kv(
+                      AppStrings.t(lang, 'qaRemainingSavings'),
+                      AppFormatters.inr(
+                        selAlloc['residual_cash'] as num?,
+                        decimals: false,
+                      ),
                     ),
-                  ),
-                  _kv(
-                    'Total loan interest?',
-                    AppFormatters.inr(
-                      selLoan['total_interest'] as num?,
-                      decimals: false,
+                    _kv(
+                      AppStrings.t(lang, 'qaEmergency'),
+                      AppFormatters.inr(
+                        selAlloc['emergency_reserve'] as num?,
+                        decimals: false,
+                      ),
                     ),
-                  ),
-                  _kv(
-                    'Emergency money set aside?',
-                    AppFormatters.inr(
-                      selAlloc['emergency_reserve'] as num?,
-                      decimals: false,
-                    ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Flexible(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                'Projected net worth',
-                                style: TextStyle(fontSize: 11.5),
-                                overflow: TextOverflow.ellipsis,
+                    if (selIncBenefit != null)
+                      _kv(
+                        AppStrings.t(lang, 'qaIncrementalBenefit'),
+                        '${selIncBenefit >= 0 ? '+' : ''}${AppFormatters.inr(selIncBenefit, decimals: false)}',
+                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  AppStrings.t(lang, 'qaNetWorth'),
+                                  style: const TextStyle(fontSize: 11.5),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            FinancialInfoButton(termKey: 'net_worth', size: 15),
-                          ],
+                              const FinancialInfoButton(
+                                termKey: 'net_worth',
+                                size: 15,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        AppFormatters.compactInr(
-                          selOut['final_post_tax_net_worth'] as num?,
+                        const SizedBox(width: 8),
+                        Text(
+                          AppFormatters.compactInr(
+                            selOut['final_post_tax_net_worth'] as num?,
+                          ),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                          ),
                         ),
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1893,10 +2056,10 @@ class _SmartPurchasePlannerScreenState
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Try "What-If" Changes',
-                        style: TextStyle(
+                        AppStrings.t(lang, 'whatIfTitle'),
+                        style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14,
                         ),
@@ -1913,7 +2076,7 @@ class _SmartPurchasePlannerScreenState
                       ),
                     TextButton(
                       onPressed: _resetWhatIf,
-                      child: const Text('Reset'),
+                      child: Text(AppStrings.t(lang, 'btnReset')),
                     ),
                   ],
                 ),

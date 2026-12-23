@@ -399,7 +399,7 @@ class ApiClient {
     return ApiException(
       code: 'network_error',
       message:
-          'Unable to connect right now. Please check your internet connection and try again.',
+          'No internet connection or unable to reach SpendWise right now. Please check Wi-Fi or mobile data and try again.',
     );
   }
 
@@ -492,7 +492,7 @@ class ApiClient {
     if (res.statusCode == 404) {
       return ApiException(
         message:
-            'This feature could not be reached right now. Please try again in a moment.',
+            'This feature is not available on the server yet. Please update or redeploy the backend and try again.',
         statusCode: 404,
         code: 'not_found',
       );
@@ -500,14 +500,16 @@ class ApiClient {
     if (res.statusCode == 401) {
       return ApiException(
         message:
-            'Your session needs to be refreshed. Please sign in again to continue.',
+            'Your login session expired or could not be verified. Please sign in again to continue.',
         statusCode: 401,
+        code: 'auth_failed',
       );
     }
     if (res.statusCode == 403) {
       return ApiException(
         message: 'You do not have permission to perform this action.',
         statusCode: 403,
+        code: 'forbidden',
       );
     }
     if (res.statusCode == 422) {
@@ -521,15 +523,16 @@ class ApiClient {
     if (_isColdStartStatus(res.statusCode)) {
       return ApiException(
         message:
-            'Our server is starting up. Please wait a moment and try again.',
+            'Our cloud server is waking up from sleep. Please wait 20–40 seconds and try again.',
         statusCode: res.statusCode,
         code: 'cold_start',
       );
     }
     return ApiException(
       message:
-          'Something went wrong while completing your request. Please try again.',
+          'The server encountered an error while completing your request. Please try again.',
       statusCode: res.statusCode,
+      code: 'server_error',
     );
   }
 }

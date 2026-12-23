@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -1002,6 +1003,15 @@ void main() {
         expect(find.textContaining('Searched 196 combos'), findsOneWidget);
         expect(find.text('Pareto'), findsOneWidget);
         expect(find.text('How much do I pay today?'), findsOneWidget);
+        expect(find.text('How is the monthly EMI funded?'), findsOneWidget);
+        expect(find.text('Investment gains (before tax)?'), findsOneWidget);
+        expect(find.text('Original money withdrawn (SWP)?'), findsOneWidget);
+        expect(find.text('Remaining savings (liquid cash)?'), findsOneWidget);
+        expect(find.text('Emergency money set aside?'), findsOneWidget);
+        expect(
+          find.text('Difference vs paying fully with savings'),
+          findsOneWidget,
+        );
         expect(find.text('Try "What-If" Changes'), findsOneWidget);
 
         // Scroll & expand Detailed Breakdown to verify separate financial metrics
@@ -1146,6 +1156,87 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Draft Privacy Isolation & Distinct Error Classification', () {
+    test(
+      'Planner drafts are strictly UID-scoped and scrub legacy unscoped keys',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          UserDataCache.legacyDraftKey: '{"purchase_price":999999}',
+        });
+        await UserDataCache.savePlannerDraft('uid_alice', {
+          'purchase_price': 1500000,
+        });
+
+        // Legacy global key MUST be scrubbed immediately
+        final sp = await SharedPreferences.getInstance();
+        expect(sp.containsKey(UserDataCache.legacyDraftKey), isFalse);
+
+        // Alice reads her own draft; Bob CANNOT read Alice's draft
+        expect(await UserDataCache.hasPlannerDraft('uid_alice'), isTrue);
+        expect(await UserDataCache.hasPlannerDraft('uid_bob'), isFalse);
+        expect(await UserDataCache.loadPlannerDraft('uid_bob'), isNull);
+        final aliceDraft = await UserDataCache.loadPlannerDraft('uid_alice');
+        expect(aliceDraft?['purchase_price'], 1500000);
+
+        // Clearing Alice removes only Alice's draft; Bob's draft remains untouched
+        await UserDataCache.savePlannerDraft('uid_bob', {
+          'purchase_price': 500000,
+        });
+        await UserDataCache.clearForUser('uid_alice');
+        expect(await UserDataCache.loadPlannerDraft('uid_alice'), isNull);
+        expect(
+          (await UserDataCache.loadPlannerDraft('uid_bob'))?['purchase_price'],
+          500000,
+        );
+
+        // Account purge clearAll removes everything
+        await UserDataCache.clearAll();
+        expect(await UserDataCache.loadPlannerDraft('uid_bob'), isNull);
+      },
+    );
+
+    test(
+      'ApiClient distinguishes auth, not_found, cold_start, validation, server & network errors',
+      () async {
+        Future<ApiException> triggerError(
+          Future<http.Response> Function(http.Request) handler,
+        ) async {
+          final api = ApiClient(
+            secureStorage: _FakeSecureStorage(),
+            httpClient: MockClient(handler),
+            baseUrl: 'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
+          );
+          try {
+            await api.post('/planner/purchase/optimise', data: {});
+            fail('Expected ApiException');
+          } on ApiException catch (e) {
+            return e;
+          }
+        }
+
+        final e401 = await triggerError((_) async => http.Response('', 401));
+        expect(e401.code, 'auth_failed');
+
+        final e404 = await triggerError((_) async => http.Response('', 404));
+        expect(e404.code, 'not_found');
+
+        final e503 = await triggerError((_) async => http.Response('', 503));
+        expect(e503.code, 'cold_start');
+
+        final e422 = await triggerError((_) async => http.Response('', 422));
+        expect(e422.code, 'validation_error');
+
+        final e500 = await triggerError((_) async => http.Response('', 500));
+        expect(e500.code, 'server_error');
+
+        final eNet = await triggerError(
+          (_) async => throw const SocketException('offline'),
+        );
+        expect(eNet.code, 'network_error');
       },
     );
   });
