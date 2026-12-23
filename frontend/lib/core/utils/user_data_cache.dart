@@ -46,7 +46,11 @@ class UserDataCache {
   }
 
   /// Stores JSON payload strictly scoped to [uid].
-  static Future<void> put(String? uid, String slot, Map<String, dynamic> payload) async {
+  static Future<void> put(
+    String? uid,
+    String slot,
+    Map<String, dynamic> payload,
+  ) async {
     if (uid == null || uid.isEmpty) return;
     final record = {
       '_uid': uid,
@@ -67,7 +71,10 @@ class UserDataCache {
     _mem.removeWhere((k, _) => k.startsWith(userPrefix));
     try {
       final prefs = await SharedPreferences.getInstance();
-      final keys = prefs.getKeys().where((k) => k.startsWith(userPrefix)).toList();
+      final keys = prefs
+          .getKeys()
+          .where((k) => k.startsWith(userPrefix))
+          .toList();
       for (final k in keys) {
         await prefs.remove(k);
       }

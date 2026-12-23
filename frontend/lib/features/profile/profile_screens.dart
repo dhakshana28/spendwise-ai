@@ -9,8 +9,10 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/user_data_cache.dart';
+import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../planner/financial_glossary_screen.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -337,6 +339,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     final theme = context.watch<ThemeController>();
+    final exp = context.watch<ExperienceController>();
+    final lang = exp.languageCode;
     final scheme = Theme.of(context).colorScheme;
     final user = FirebaseAuth.instance.currentUser;
     final isVerified = user?.emailVerified ?? auth.emailVerified;
@@ -345,7 +349,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         : 'SpendWise Member';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile & Settings')),
+      appBar: AppBar(title: Text(AppStrings.t(lang, 'profileTitle'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -568,6 +572,96 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     MaterialPageRoute(
                       builder: (_) => const NotificationsScreen(),
                     ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.menu_book_outlined),
+                  title: Text(AppStrings.t(lang, 'glossaryTitle')),
+                  subtitle: const Text(
+                    'Plain-language explanations for EMI, FD, RD, SIP, SWP & tax',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const FinancialGlossaryScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.emoji_objects_outlined, size: 22),
+                          const SizedBox(width: 12),
+                          Text(
+                            AppStrings.t(lang, 'modeLabel'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<bool>(
+                          segments: [
+                            ButtonSegment(
+                              value: false,
+                              label: Text(AppStrings.t(lang, 'beginnerMode')),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              label: Text(AppStrings.t(lang, 'advancedMode')),
+                            ),
+                          ],
+                          selected: {exp.isAdvancedMode},
+                          onSelectionChanged: (s) =>
+                              exp.setAdvancedMode(s.first),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.translate_rounded, size: 22),
+                          const SizedBox(width: 12),
+                          Text(
+                            AppStrings.t(lang, 'languageLabel'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'en', label: Text('English')),
+                            ButtonSegment(value: 'ta', label: Text('தமிழ்')),
+                          ],
+                          selected: {lang},
+                          onSelectionChanged: (s) => exp.setLanguage(s.first),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const Divider(height: 1),

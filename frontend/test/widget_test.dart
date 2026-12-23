@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spendwise_ai/core/constants/app_constants.dart';
+import 'package:spendwise_ai/core/content/financial_glossary.dart';
 import 'package:spendwise_ai/core/network/api_client.dart';
 import 'package:spendwise_ai/core/theme/app_theme.dart';
 import 'package:spendwise_ai/core/utils/formatters.dart';
@@ -16,6 +17,8 @@ import 'package:spendwise_ai/core/validators/validators.dart';
 import 'package:spendwise_ai/features/accounts/accounts_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
+import 'package:spendwise_ai/features/planner/financial_glossary_screen.dart';
+import 'package:spendwise_ai/features/planner/planner_hub_screen.dart';
 import 'package:spendwise_ai/features/planner/smart_purchase_planner_screen.dart';
 import 'package:spendwise_ai/providers/app_providers.dart';
 import 'package:spendwise_ai/shared/widgets/common_widgets.dart';
@@ -423,8 +426,16 @@ void main() {
         );
 
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>(
+                create: (_) => ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.light(),
               home: HomeDashboardScreen(onNavigateTab: (_) {}),
@@ -433,9 +444,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Zero Provider assertions & real empty-state guidance rendered
+        // Zero Provider assertions & real empty-state setup checklist rendered
         expect(tester.takeException(), isNull);
-        expect(find.text('Get Started with Real Data'), findsOneWidget);
+        expect(find.text('First-Time Setup Checklist'), findsOneWidget);
         expect(find.textContaining('empty'), findsOneWidget);
         expect(requested.where((p) => p.endsWith('/dashboard')).length, 1);
 
@@ -511,8 +522,16 @@ void main() {
         final auth = _FakeAuthController(api: api, isAuthenticated: false);
 
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>(
+                create: (_) => ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.light(),
               home: Consumer<AuthController>(
@@ -539,7 +558,8 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(auth.registerCalls, 1);
-        expect(find.text('Get Started with Real Data'), findsOneWidget);
+        expect(find.text('First-Time Setup Checklist'), findsOneWidget);
+        expect(find.textContaining('Welcome'), findsNothing);
       },
     );
 
@@ -616,8 +636,16 @@ void main() {
         );
 
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>(
+                create: (_) => ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.light(),
               home: HomeDashboardScreen(onNavigateTab: (_) {}),
@@ -632,7 +660,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.textContaining('bob'), findsOneWidget);
-        expect(find.text('Get Started with Real Data'), findsOneWidget);
+        expect(find.text('First-Time Setup Checklist'), findsOneWidget);
         expect(find.textContaining('5,00,000'), findsNothing);
       },
     );
@@ -747,8 +775,16 @@ void main() {
         auth.displayName = 'Priya Sharma';
 
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>(
+                create: (_) => ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.dark(),
               home: HomeDashboardScreen(onNavigateTab: (_) {}),
@@ -912,9 +948,16 @@ void main() {
           email: 'plan@example.com',
         );
 
+        final exp = ExperienceController(
+          initialAdvanced: true,
+          initialLanguage: 'en',
+        );
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(value: exp),
+            ],
             child: MaterialApp(
               theme: AppTheme.dark(),
               home: const SmartPurchasePlannerScreen(),
@@ -922,6 +965,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+
+        expect(find.textContaining('Step 1 of 7'), findsOneWidget);
 
         final listScroll = find.byType(Scrollable).last;
         Future<void> tapBtn(String label) async {
@@ -934,21 +979,30 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        // Step 1 -> 2 -> 3 (Funds loads actual accounts & eligible liquid assets)
+        // Step 1 -> 2 -> enter custom price -> switch mode -> ensure value preserved
         await tapBtn('Continue');
+        await tester.enterText(find.byType(TextField).first, '1250000');
+        await tester.pumpAndSettle();
+        await exp.setAdvancedMode(false);
+        await tester.pumpAndSettle();
+        expect(find.text('1250000'), findsOneWidget);
+
+        // Step 2 -> 3 (Funds loads actual accounts & eligible liquid assets)
         await tapBtn('Continue');
         expect(find.text('SBI Salary'), findsOneWidget);
         expect(find.text('Liquid MF'), findsOneWidget);
 
-        // Step 3 -> 4 -> 5 -> 6 -> Optimise -> Step 7 Results
+        // Step 3 -> 4 -> 5 -> 6 -> Compare My Plans -> Step 7 Results
         await tapBtn('Continue');
         await tapBtn('Continue');
         await tapBtn('Continue');
-        await tapBtn('Optimise Strategies (A–L)');
+        await tapBtn('Compare My Plans');
 
         expect(tester.takeException(), isNull);
         expect(find.textContaining('Searched 196 combos'), findsOneWidget);
         expect(find.text('Pareto'), findsOneWidget);
+        expect(find.text('How much do I pay today?'), findsOneWidget);
+        expect(find.text('Try "What-If" Changes'), findsOneWidget);
 
         // Scroll & expand Detailed Breakdown to verify separate financial metrics
         final detailFinder = find.text(
@@ -972,6 +1026,126 @@ void main() {
         await tester.tap(find.byTooltip('Saved Simulations'));
         await tester.pumpAndSettle();
         expect(find.text('Car (₹10,00,000)'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Beginner Experience, Glossary & Tamil Localization', () {
+    test(
+      'ExperienceController persists mode and language preference',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'en',
+        );
+        await exp.setAdvancedMode(true);
+        await exp.setLanguage('ta');
+        final sp = await SharedPreferences.getInstance();
+        expect(sp.getBool(ExperienceController.keyAdvancedMode), isTrue);
+        expect(sp.getString(ExperienceController.keyLanguageCode), 'ta');
+      },
+    );
+
+    testWidgets(
+      'FinancialGlossaryScreen searches offline and opens 6-section sheet',
+      (tester) async {
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'en',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ExperienceController>.value(
+            value: exp,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const FinancialGlossaryScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Financial Glossary'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'SWP');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('SWP'), findsWidgets);
+
+        await tester.tap(find.byType(ListTile).first);
+        await tester.pumpAndSettle();
+        expect(find.text('1. What it means'), findsOneWidget);
+        expect(find.text('2. How it works'), findsOneWidget);
+        expect(find.text('3. Simple example (illustrative)'), findsOneWidget);
+        final sheetScroll = find.byType(Scrollable).last;
+        await tester.scrollUntilVisible(
+          find.text('6. When it may be useful'),
+          200,
+          scrollable: sheetScroll,
+        );
+        expect(find.text('4. Key benefits'), findsOneWidget);
+        expect(find.text('5. Important risks'), findsOneWidget);
+        expect(find.text('6. When it may be useful'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'FinancialInfoButton opens inline offline explanation cleanly',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: const Scaffold(
+              body: Center(child: FinancialInfoButton(termKey: 'emi')),
+            ),
+          ),
+        );
+        await tester.tap(find.byType(IconButton));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('EMI'), findsWidgets);
+        expect(find.text('1. What it means'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'PlannerHubScreen renders goal cards and switches to Tamil cleanly',
+      (tester) async {
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'en',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ExperienceController>.value(
+            value: exp,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const PlannerHubScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Buy a car, home or something else'), findsOneWidget);
+        final hubScroll = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(
+          find.text('Learn financial concepts'),
+          250,
+          scrollable: hubScroll,
+        );
+        expect(find.text('Learn financial concepts'), findsOneWidget);
+
+        await exp.setLanguage('ta');
+        await tester.pumpAndSettle();
+        expect(find.text('நிதி திட்டமிடல்'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('கார், வீடு அல்லது வேறு பொருள் வாங்க'),
+          -250,
+          scrollable: hubScroll,
+        );
+        expect(
+          find.text('கார், வீடு அல்லது வேறு பொருள் வாங்க'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

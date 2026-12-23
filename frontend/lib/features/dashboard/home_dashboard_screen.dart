@@ -5,9 +5,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/user_data_cache.dart';
+import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
+import '../planner/smart_purchase_planner_screen.dart';
 import '../profile/profile_screens.dart';
 import '../transactions/transactions_screen.dart';
 
@@ -294,6 +296,14 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
     final expGrowth = (spending['expense_growth_pct'] as num?)?.toDouble();
     final hasAnyAccounts = snap['has_accounts'] == true;
+    final monthlyIncome = ((snap['monthly_income'] as num?) ?? 0).toDouble();
+    final monthlyExpenses = ((snap['monthly_expenses'] as num?) ?? 0)
+        .toDouble();
+    final showChecklist =
+        !hasAnyAccounts || monthlyIncome <= 0 || monthlyExpenses <= 0;
+    final lang = context.select<ExperienceController, String>(
+      (e) => e.languageCode,
+    );
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final scoreNum = (health['score'] as num?)?.toDouble();
     final scoreColor = scoreNum == null
@@ -396,7 +406,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           ),
           const SizedBox(height: 14),
 
-          if (!hasAnyAccounts) ...[
+          if (showChecklist) ...[
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -406,14 +416,14 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     Row(
                       children: [
                         Icon(
-                          Icons.rocket_launch_outlined,
+                          Icons.checklist_rounded,
                           color: Theme.of(context).colorScheme.primary,
                         ),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Get Started with Real Data',
-                            style: TextStyle(
+                            AppStrings.t(lang, 'setupChecklist'),
+                            style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 15,
                             ),
@@ -423,13 +433,49 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'No accounts or transactions are recorded yet. SpendWise AI never shows fabricated balances. Add your bank accounts and cash wallet to unlock analytics, forecasts, and optimisation.',
-                      style: TextStyle(fontSize: 13, color: muted, height: 1.4),
+                      'SpendWise AI never shows fake balances. Complete these steps with your real details to unlock personalised insights:',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: muted,
+                        height: 1.35,
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => widget.onNavigateTab(1),
-                      child: const Text('Add Bank Account or Cash Wallet'),
+                    const SizedBox(height: 8),
+                    _checkStep(
+                      done: hasAnyAccounts,
+                      title: 'Add a bank account or cash wallet',
+                      onTap: () => widget.onNavigateTab(1),
+                    ),
+                    _checkStep(
+                      done: monthlyIncome > 0,
+                      title: 'Add your monthly income or financial profile',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const FinancialProfileScreen(),
+                        ),
+                      ),
+                    ),
+                    _checkStep(
+                      done: monthlyExpenses > 0,
+                      title: 'Record your first expense',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const TransactionsScreen(),
+                        ),
+                      ),
+                    ),
+                    _checkStep(
+                      done: false,
+                      title: 'Try the Smart Purchase & Wealth Planner',
+                      isOptional: true,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SmartPurchasePlannerScreen(),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -442,7 +488,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           MetricGrid(
             children: [
               MetricCard(
-                title: 'Bank Balance',
+                title: AppStrings.t(lang, 'bankBalance'),
                 value: _mask(
                   AppFormatters.compactInr(
                     snap['consolidated_bank_balance'] as num?,
@@ -453,7 +499,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 onTap: () => widget.onNavigateTab(1),
               ),
               MetricCard(
-                title: 'Cash in Hand',
+                title: AppStrings.t(lang, 'cashInHand'),
                 value: _mask(
                   AppFormatters.compactInr(snap['cash_in_hand'] as num?),
                 ),
@@ -463,7 +509,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 onTap: () => widget.onNavigateTab(1),
               ),
               MetricCard(
-                title: 'Monthly Income',
+                title: AppStrings.t(lang, 'monthlyIncome'),
                 value: _mask(
                   AppFormatters.compactInr(snap['monthly_income'] as num?),
                 ),
@@ -472,12 +518,12 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 color: AppColors.income,
               ),
               MetricCard(
-                title: 'Monthly Expenses',
+                title: AppStrings.t(lang, 'monthlyExpenses'),
                 value: _mask(
                   AppFormatters.compactInr(snap['monthly_expenses'] as num?),
                 ),
                 subtitle:
-                    'Surplus: ${_mask(AppFormatters.compactInr(snap['monthly_surplus'] as num?))}',
+                    '${AppStrings.t(lang, 'remainingIncome')}: ${_mask(AppFormatters.compactInr(snap['monthly_surplus'] as num?))}',
                 icon: Icons.trending_down_rounded,
                 color: AppColors.expense,
                 trendLabel: expGrowth != null
@@ -915,6 +961,50 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _checkStep({
+    required bool done,
+    required String title,
+    required VoidCallback onTap,
+    bool isOptional = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Row(
+          children: [
+            Icon(
+              done
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 20,
+              color: done ? AppColors.income : scheme.primary,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                isOptional ? '$title (Optional)' : title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  decoration: done ? TextDecoration.lineThrough : null,
+                  color: done ? scheme.onSurfaceVariant : scheme.onSurface,
+                ),
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: scheme.onSurfaceVariant,
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_chart/fl_chart.dart';
@@ -5,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/content/financial_glossary.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../providers/app_providers.dart';
@@ -123,13 +127,24 @@ class _SmartPurchasePlannerScreenState
   String _taxRegime = 'new';
   bool _enableLoanTaxDed = false;
 
-  // Step 6: Priority weights
+  // Step 6: Priority weights & beginner-friendly goal selections
   double _wNetWorth = 0.30;
   double _wBorrowCost = 0.18;
   double _wAfford = 0.16;
   double _wEmergency = 0.16;
   double _wLiquidity = 0.12;
   double _wStress = 0.08;
+  final Set<String> _beginnerGoals = {'balanced'};
+
+  // Draft & What-If state
+  static const String _draftKey = 'sw_planner_draft_v1';
+  Timer? _whatIfDebounce;
+  int _whatIfSeq = 0;
+  bool _whatIfUpdating = false;
+  double? _baseLoanRate;
+  double? _baseTenureMonths;
+  double? _baseEqReturn;
+  bool _hasSavedDraft = false;
 
   // Results
   Map<String, dynamic>? _result;
@@ -137,7 +152,159 @@ class _SmartPurchasePlannerScreenState
   int _selectedStratIdx = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _checkDraft();
+  }
+
+  Future<void> _checkDraft() async {
+    final sp = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => _hasSavedDraft = sp.containsKey(_draftKey));
+    }
+  }
+
+  Future<void> _saveDraft() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString(_draftKey, jsonEncode(_buildPayload()));
+    if (mounted) {
+      setState(() => _hasSavedDraft = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Draft saved on this device. Resume anytime.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _restoreDraft() async {
+    final sp = await SharedPreferences.getInstance();
+    final raw = sp.getString(_draftKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      _applySavedInputs(map);
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Saved draft restored.')));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not read saved draft.')),
+        );
+      }
+    }
+  }
+
+  void _syncWeightsFromBeginnerGoals() {
+    if (_beginnerGoals.isEmpty) _beginnerGoals.add('balanced');
+    double nw = 0.12, bc = 0.12, af = 0.12, em = 0.12, liq = 0.08, st = 0.08;
+    for (final g in _beginnerGoals) {
+      switch (g) {
+        case 'low_emi':
+          af += 0.35;
+        case 'low_interest':
+          bc += 0.35;
+        case 'emergency':
+          em += 0.35;
+          liq += 0.15;
+          st += 0.10;
+        case 'growth':
+          nw += 0.40;
+        case 'early_close':
+          bc += 0.25;
+          af += 0.15;
+        case 'balanced':
+          nw += 0.22;
+          bc += 0.14;
+          af += 0.14;
+          em += 0.14;
+          liq += 0.10;
+          st += 0.06;
+      }
+    }
+    final sum = nw + bc + af + em + liq + st;
+    _wNetWorth = nw / sum;
+    _wBorrowCost = bc / sum;
+    _wAfford = af / sum;
+    _wEmergency = em / sum;
+    _wLiquidity = liq / sum;
+    _wStress = st / sum;
+  }
+
+  String _friendlyStrategyName(Map<String, dynamic> strat) {
+    final key = strat['strategy_key']?.toString() ?? '';
+    final raw = strat['strategy_label']?.toString() ?? 'Plan';
+    final k = key.toLowerCase();
+    if (k.contains('full_cash') || raw.toLowerCase().contains('full cash')) {
+      return 'Pay Fully Using Savings';
+    }
+    if (k.contains('max_dp') || k.contains('lower_interest')) {
+      return 'Lower Interest Cost Plan';
+    }
+    if (k.contains('low_emi') || k.contains('long_tenure')) {
+      return 'Lower Monthly Payment Plan';
+    }
+    if (k.contains('emergency') || k.contains('preserve')) {
+      return 'Emergency Savings Plan';
+    }
+    if (k.contains('sip') || k.contains('growth') || k.contains('lump')) {
+      return 'Long-Term Growth Plan';
+    }
+    if (k.contains('prepay')) {
+      return 'Early Loan Closure Plan';
+    }
+    if (k.contains('grid') || k.contains('optimal') || k.contains('balanced')) {
+      return 'Balanced Financial Plan';
+    }
+    return raw;
+  }
+
+  void _scheduleWhatIf() {
+    _whatIfDebounce?.cancel();
+    final seq = ++_whatIfSeq;
+    setState(() => _whatIfUpdating = true);
+    _whatIfDebounce = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final res = await context.read<AuthController>().api.post(
+          '/planner/purchase/optimise',
+          data: _buildPayload(),
+        );
+        if (!mounted || seq != _whatIfSeq) return;
+        setState(() {
+          _result = Map<String, dynamic>.from(res as Map);
+          _selectedStratIdx = 0;
+          _whatIfUpdating = false;
+        });
+      } catch (e) {
+        if (!mounted || seq != _whatIfSeq) return;
+        setState(() {
+          _whatIfUpdating = false;
+          _error = e.toString();
+        });
+      }
+    });
+  }
+
+  void _resetWhatIf() {
+    if (_baseLoanRate == null ||
+        _baseTenureMonths == null ||
+        _baseEqReturn == null) {
+      return;
+    }
+    setState(() {
+      _loanRateCtrl.text = _baseLoanRate!.toStringAsFixed(1);
+      _loanTenureMonths = _baseTenureMonths!;
+      _eqReturnCtrl.text = _baseEqReturn!.toStringAsFixed(1);
+    });
+    _scheduleWhatIf();
+  }
+
+  @override
   void dispose() {
+    _whatIfDebounce?.cancel();
     for (final c in [
       _priceCtrl,
       _extraCostCtrl,
@@ -390,6 +557,11 @@ class _SmartPurchasePlannerScreenState
           _selectedStratIdx = 0;
           _step = 6;
           _running = false;
+          _baseLoanRate =
+              double.tryParse(_loanRateCtrl.text.trim()) ?? _baseLoanRate;
+          _baseTenureMonths = _loanTenureMonths;
+          _baseEqReturn =
+              double.tryParse(_eqReturnCtrl.text.trim()) ?? _baseEqReturn;
         });
         if (save) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -461,19 +633,29 @@ class _SmartPurchasePlannerScreenState
 
   @override
   Widget build(BuildContext context) {
+    final exp = context.watch<ExperienceController>();
+    final isAdv = exp.isAdvancedMode;
+    final scheme = Theme.of(context).colorScheme;
     const titles = [
       'Purpose',
-      'Details',
-      'Funds',
-      'Loan',
-      'Invest',
+      'Cost',
+      'Money',
+      'Payment',
+      'Grow',
       'Priority',
-      'Results',
+      'Plans',
     ];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Smart Purchase & Wealth Planner'),
+        title: Text(
+          isAdv ? 'Smart Purchase & Wealth Planner' : 'Plan a Purchase',
+        ),
         actions: [
+          IconButton(
+            tooltip: 'Save Draft',
+            icon: const Icon(Icons.save_outlined),
+            onPressed: _saveDraft,
+          ),
           IconButton(
             tooltip: 'Saved Simulations',
             icon: const Icon(Icons.history_rounded),
@@ -489,9 +671,53 @@ class _SmartPurchasePlannerScreenState
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Step ${_step + 1} of 7 • ${titles[_step]}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: Icon(
+                        isAdv
+                            ? Icons.tune_rounded
+                            : Icons.emoji_objects_outlined,
+                        size: 15,
+                      ),
+                      label: Text(
+                        isAdv ? 'Advanced' : 'Beginner',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      selected: isAdv,
+                      onSelected: (v) => exp.setAdvancedMode(v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: (_step + 1) / 7.0,
+                    minHeight: 5,
+                    backgroundColor: scheme.primary.withValues(alpha: 0.14),
+                  ),
+                ),
+              ],
+            ),
+          ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(
               children: List.generate(titles.length, (i) {
                 final active = i == _step;
@@ -508,6 +734,28 @@ class _SmartPurchasePlannerScreenState
               }),
             ),
           ),
+          if (_hasSavedDraft && _step == 0 && _result == null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(Icons.restore_rounded, color: scheme.primary),
+                  title: const Text(
+                    'Continue from your saved draft?',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  trailing: TextButton(
+                    onPressed: _restoreDraft,
+                    child: const Text('Restore'),
+                  ),
+                ),
+              ),
+            ),
           const Divider(height: 1),
           Expanded(
             child: ListView(
@@ -520,7 +768,7 @@ class _SmartPurchasePlannerScreenState
                   ),
                   const SizedBox(height: 12),
                 ],
-                _buildStepContent(),
+                _buildStepContent(isAdv),
                 const SizedBox(height: 20),
                 if (_step < 6)
                   Row(
@@ -543,6 +791,9 @@ class _SmartPurchasePlannerScreenState
                                   if (_step < 5) {
                                     setState(() => _step++);
                                   } else {
+                                    if (!isAdv) {
+                                      _syncWeightsFromBeginnerGoals();
+                                    }
                                     _runOptimise();
                                   }
                                 },
@@ -558,7 +809,9 @@ class _SmartPurchasePlannerScreenState
                               : Text(
                                   _step < 5
                                       ? 'Continue'
-                                      : 'Optimise Strategies (A–L)',
+                                      : (isAdv
+                                            ? 'Optimise Strategies (A–L)'
+                                            : 'Compare My Plans'),
                                 ),
                         ),
                       ),
@@ -572,15 +825,15 @@ class _SmartPurchasePlannerScreenState
     );
   }
 
-  Widget _buildStepContent() {
+  Widget _buildStepContent(bool isAdv) {
     return switch (_step) {
       0 => _stepPurpose(),
-      1 => _stepDetails(),
+      1 => _stepDetails(isAdv),
       2 => _stepResources(),
-      3 => _stepLoan(),
-      4 => _stepInvestments(),
-      5 => _stepPriorities(),
-      _ => _stepResults(),
+      3 => _stepLoan(isAdv),
+      4 => _stepInvestments(isAdv),
+      5 => _stepPriorities(isAdv),
+      _ => _stepResults(isAdv),
     };
   }
 
@@ -655,17 +908,29 @@ class _SmartPurchasePlannerScreenState
     );
   }
 
-  Widget _stepDetails() {
+  Widget _stepDetails(bool isAdv) {
+    final total =
+        (double.tryParse(_priceCtrl.text.trim().replaceAll(',', '')) ?? 0) +
+        (double.tryParse(_extraCostCtrl.text.trim().replaceAll(',', '')) ?? 0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(title: 'Purchase Costs & Planning Horizon'),
+        const SectionHeader(title: 'How much will it cost?'),
+        const SizedBox(height: 4),
+        Text(
+          'Enter the base price and any extra charges separately so nothing gets counted twice.',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
         const SizedBox(height: 10),
         TextField(
           controller: _priceCtrl,
           keyboardType: TextInputType.number,
+          onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(
-            labelText: 'Base / Purchase Price (INR)',
+            labelText: 'Purchase Price (INR) *',
             prefixText: '₹ ',
           ),
         ),
@@ -673,9 +938,39 @@ class _SmartPurchasePlannerScreenState
         TextField(
           controller: _extraCostCtrl,
           keyboardType: TextInputType.number,
+          onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(
-            labelText: 'Registration, Stamp Duty, Insurance & Taxes',
+            labelText: 'Extra Costs (Registration, Insurance, Tax) — Optional',
             prefixText: '₹ ',
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Total Estimated Cost',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    AppFormatters.inr(total, decimals: false),
+                    textAlign: TextAlign.end,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -683,33 +978,37 @@ class _SmartPurchasePlannerScreenState
           controller: _maintCtrl,
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(
-            labelText: 'Monthly Maintenance / Operating Cost',
+            labelText: 'Monthly Maintenance / Running Cost (Optional)',
             prefixText: '₹ ',
           ),
         ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _rentSavedCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Monthly Rent Saved (e.g. Home Purchase)',
-            prefixText: '₹ ',
+        if (isAdv || _purpose == 'house' || _purpose == 'land') ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: _rentSavedCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Monthly Rent Saved (if buying a home)',
+              prefixText: '₹ ',
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _assetChangeCtrl,
-          keyboardType: const TextInputType.numberWithOptions(
-            signed: true,
-            decimal: true,
+        ],
+        if (isAdv) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: _assetChangeCtrl,
+            keyboardType: const TextInputType.numberWithOptions(
+              signed: true,
+              decimal: true,
+            ),
+            decoration: const InputDecoration(
+              labelText: 'Annual Asset Value Change (% ; -10 car, +5 home)',
+            ),
           ),
-          decoration: const InputDecoration(
-            labelText: 'Annual Asset Value Change (% ; -10 car, +5 home)',
-          ),
-        ),
+        ],
         const SizedBox(height: 14),
         Text(
-          'Planning Horizon: ${_horizonYears.round()} year(s)',
+          'How many years should we plan ahead? ${_horizonYears.round()} year(s)',
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         Slider(
@@ -738,7 +1037,14 @@ class _SmartPurchasePlannerScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(title: 'Available Financial Resources'),
+        const Row(
+          children: [
+            Expanded(
+              child: SectionHeader(title: 'How much money do you have?'),
+            ),
+            FinancialInfoButton(termKey: 'emergency_fund'),
+          ],
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Use my actual Firestore accounts & profile'),
@@ -907,52 +1213,9 @@ class _SmartPurchasePlannerScreenState
     );
   }
 
-  Widget _stepLoan() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _stepLoan(bool isAdv) {
+    final advancedFields = Column(
       children: [
-        const SectionHeader(title: 'Loan Structure & Terms'),
-        const SizedBox(height: 10),
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          initialValue: _loanType,
-          decoration: const InputDecoration(labelText: 'Loan Type'),
-          items: const [
-            DropdownMenuItem(value: 'home_loan', child: Text('Home Loan')),
-            DropdownMenuItem(value: 'car_loan', child: Text('Car Loan')),
-            DropdownMenuItem(
-              value: 'two_wheeler_loan',
-              child: Text('Two-Wheeler Loan'),
-            ),
-            DropdownMenuItem(
-              value: 'personal_loan',
-              child: Text('Personal Loan'),
-            ),
-            DropdownMenuItem(
-              value: 'education_loan',
-              child: Text('Education Loan'),
-            ),
-            DropdownMenuItem(
-              value: 'business_loan',
-              child: Text('Business Term Loan'),
-            ),
-            DropdownMenuItem(value: 'gold_loan', child: Text('Gold Loan')),
-            DropdownMenuItem(
-              value: 'lap',
-              child: Text('Loan Against Property'),
-            ),
-            DropdownMenuItem(
-              value: 'loan_against_fd',
-              child: Text('Loan Against FD'),
-            ),
-            DropdownMenuItem(
-              value: 'consumer_durable',
-              child: Text('Consumer Durable Loan'),
-            ),
-            DropdownMenuItem(value: 'custom', child: Text('Custom Loan')),
-          ],
-          onChanged: (v) => setState(() => _loanType = v!),
-        ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
           isExpanded: true,
@@ -1010,16 +1273,6 @@ class _SmartPurchasePlannerScreenState
           children: [
             Expanded(
               child: TextField(
-                controller: _loanRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'Annual Rate (%)'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
                 controller: _procFeeCtrl,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
@@ -1029,19 +1282,91 @@ class _SmartPurchasePlannerScreenState
                 ),
               ),
             ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _moratoriumCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Moratorium Months',
+                ),
+              ),
+            ),
           ],
+        ),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Expanded(child: SectionHeader(title: 'How would you like to pay?')),
+            FinancialInfoButton(termKey: 'emi'),
+            FinancialInfoButton(termKey: 'down_payment'),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'SpendWise automatically compares paying in full, paying part upfront with a loan, and keeping safety money protected.',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String>(
+          isExpanded: true,
+          initialValue: _loanType,
+          decoration: const InputDecoration(labelText: 'Loan Type'),
+          items: const [
+            DropdownMenuItem(value: 'home_loan', child: Text('Home Loan')),
+            DropdownMenuItem(value: 'car_loan', child: Text('Car Loan')),
+            DropdownMenuItem(
+              value: 'two_wheeler_loan',
+              child: Text('Two-Wheeler Loan'),
+            ),
+            DropdownMenuItem(
+              value: 'personal_loan',
+              child: Text('Personal Loan'),
+            ),
+            DropdownMenuItem(
+              value: 'education_loan',
+              child: Text('Education Loan'),
+            ),
+            DropdownMenuItem(
+              value: 'business_loan',
+              child: Text('Business Term Loan'),
+            ),
+            DropdownMenuItem(value: 'gold_loan', child: Text('Gold Loan')),
+            DropdownMenuItem(
+              value: 'lap',
+              child: Text('Loan Against Property'),
+            ),
+            DropdownMenuItem(
+              value: 'loan_against_fd',
+              child: Text('Loan Against FD'),
+            ),
+            DropdownMenuItem(
+              value: 'consumer_durable',
+              child: Text('Consumer Durable Loan'),
+            ),
+            DropdownMenuItem(value: 'custom', child: Text('Custom Loan')),
+          ],
+          onChanged: (v) => setState(() => _loanType = v!),
         ),
         const SizedBox(height: 10),
         TextField(
-          controller: _moratoriumCtrl,
-          keyboardType: TextInputType.number,
+          controller: _loanRateCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
-            labelText: 'Moratorium Months (Education/Home)',
+            labelText: 'Expected Yearly Interest Rate (%)',
           ),
         ),
         const SizedBox(height: 12),
         Text(
-          'Loan Tenure: ${_loanTenureMonths.round()} months',
+          'Repayment Period: ${_loanTenureMonths.round()} months (${(_loanTenureMonths / 12).toStringAsFixed(1)} yrs)',
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         Slider(
@@ -1052,67 +1377,35 @@ class _SmartPurchasePlannerScreenState
           label: '${_loanTenureMonths.round()} mo',
           onChanged: (v) => setState(() => _loanTenureMonths = v),
         ),
+        if (isAdv)
+          advancedFields
+        else
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Advanced Loan Settings (Optional)',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                FinancialInfoButton(termKey: 'apr', size: 16),
+              ],
+            ),
+            children: [advancedFields],
+          ),
       ],
     );
   }
 
-  Widget _stepInvestments() {
-    return Column(
+  Widget _stepInvestments(bool isAdv) {
+    final advSection = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(
-          title: 'Investment Return & Indian Tax Assumptions',
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _fdRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'FD Rate (%)'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _rdRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'RD Rate (%)'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _eqReturnCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Equity MF Return (%)',
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _swpReturnCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'SWP Return (%)'),
-              ),
-            ),
-          ],
-        ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
           isExpanded: true,
@@ -1185,9 +1478,194 @@ class _SmartPurchasePlannerScreenState
           ),
       ],
     );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Expanded(
+              child: SectionHeader(
+                title: 'Grow your remaining money (Assumptions)',
+              ),
+            ),
+            FinancialInfoButton(termKey: 'sip'),
+            FinancialInfoButton(termKey: 'swp'),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'FD/RD use agreed bank rates. Mutual fund / SIP / SWP rates are illustrative assumptions — market returns are never guaranteed.',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _fdRateCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'FD Rate (%)',
+                  suffixIcon: FinancialInfoButton(termKey: 'fd', size: 16),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _rdRateCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'RD Rate (%)',
+                  suffixIcon: FinancialInfoButton(termKey: 'rd', size: 16),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _eqReturnCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Equity Return (%)',
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _swpReturnCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(labelText: 'SWP Return (%)'),
+              ),
+            ),
+          ],
+        ),
+        if (isAdv)
+          advSection
+        else
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Advanced Tax & Policy Settings',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                FinancialInfoButton(termKey: 'taxation', size: 16),
+              ],
+            ),
+            children: [advSection],
+          ),
+      ],
+    );
   }
 
-  Widget _stepPriorities() {
+  Widget _stepPriorities(bool isAdv) {
+    if (!isAdv) {
+      const options = [
+        (
+          'low_emi',
+          'Lower monthly loan payments',
+          'Keeps monthly instalments easier on your regular budget.',
+        ),
+        (
+          'low_interest',
+          'Pay less loan interest overall',
+          'Reduces total extra cost paid to the lender.',
+        ),
+        (
+          'emergency',
+          'Keep money safe for emergencies',
+          'Prioritises liquid reserves and stress safety.',
+        ),
+        (
+          'growth',
+          'Grow my money over time',
+          'Favours plans with stronger projected post-tax wealth.',
+        ),
+        (
+          'early_close',
+          'Finish my loan early',
+          'Prefers shorter tenure or extra prepayment.',
+        ),
+        (
+          'balanced',
+          'Balanced financial plan',
+          'Balances cost, safety, monthly comfort, and long-term growth.',
+        ),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(title: 'What matters most to you?'),
+          const SizedBox(height: 4),
+          Text(
+            'Pick one or more goals. If two goals pull in opposite directions, we balance them fairly.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ...options.map((opt) {
+            final (key, title, sub) = opt;
+            final checked = _beginnerGoals.contains(key);
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: CheckboxListTile(
+                value: checked,
+                onChanged: (v) {
+                  setState(() {
+                    if (v == true) {
+                      _beginnerGoals.add(key);
+                    } else if (_beginnerGoals.length > 1) {
+                      _beginnerGoals.remove(key);
+                    }
+                    _syncWeightsFromBeginnerGoals();
+                  });
+                },
+                title: Text(
+                  title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
+                ),
+                subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
+              ),
+            );
+          }),
+          const SizedBox(height: 6),
+          const DisclaimerChip(
+            text:
+                'Tap "Compare My Plans" below to compare safe payment & investment options.',
+          ),
+        ],
+      );
+    }
+
     Widget slider(String label, double val, ValueChanged<double> onChanged) =>
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1239,13 +1717,13 @@ class _SmartPurchasePlannerScreenState
     );
   }
 
-  Widget _stepResults() {
+  Widget _stepResults(bool isAdv) {
     final res = _result;
     if (res == null) {
       return const EmptyStateView(
         icon: Icons.tune_rounded,
         title: 'No Simulation Yet',
-        message: 'Complete steps 1–6 and tap Optimise Strategies.',
+        message: 'Complete steps 1–6 and tap Compare My Plans.',
       );
     }
     final strategies = List<Map<String, dynamic>>.from(
@@ -1261,6 +1739,17 @@ class _SmartPurchasePlannerScreenState
         (e) => e.toString(),
       ),
     );
+    final currentRate = (double.tryParse(_loanRateCtrl.text.trim()) ?? 9.2)
+        .clamp(0.0, 24.0);
+    final currentEq = (double.tryParse(_eqReturnCtrl.text.trim()) ?? 11.0)
+        .clamp(0.0, 24.0);
+    final selAlloc = selected?['allocation'] as Map? ?? {};
+    final selLoan = selected?['loan_summary'] as Map? ?? {};
+    final selOut = selected?['outcomes'] as Map? ?? {};
+    final selFeas = selected?['feasible'] == true;
+    final totalCost = ((res['total_purchase_cost'] as num?) ?? 0).toDouble();
+    final selDp = ((selAlloc['down_payment'] as num?) ?? 0).toDouble();
+    final selBorrow = (totalCost - selDp).clamp(0.0, double.infinity);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1268,7 +1757,7 @@ class _SmartPurchasePlannerScreenState
         MetricGrid(
           children: [
             MetricCard(
-              title: 'Feasible Plans',
+              title: isAdv ? 'Feasible Plans' : 'Safe Plans Found',
               value: '${res['feasible_count']} / ${res['total_strategies']}',
               subtitle:
                   'Searched ${(res['search_stats'] as Map?)?['combinations_evaluated'] ?? 0} combos in ${res['computation_ms']} ms',
@@ -1280,11 +1769,199 @@ class _SmartPurchasePlannerScreenState
                 res['total_purchase_cost'] as num?,
               ),
               subtitle:
-                  'Capital: ${AppFormatters.compactInr(res['available_capital'] as num?)}',
+                  'Available: ${AppFormatters.compactInr(res['available_capital'] as num?)}',
               icon: Icons.shopping_bag_outlined,
               color: AppColors.accent,
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+
+        // Plain-English Q&A Summary Card for selected plan
+        if (selected != null) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isAdv
+                              ? selected['strategy_label'].toString()
+                              : _friendlyStrategyName(selected),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        selFeas
+                            ? Icons.verified_user_outlined
+                            : Icons.cancel_outlined,
+                        color: selFeas ? AppColors.income : AppColors.expense,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        selFeas ? 'Safe fit' : 'Blocked',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: selFeas ? AppColors.income : AppColors.expense,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _kv(
+                    'How much do I pay today?',
+                    AppFormatters.inr(selDp, decimals: false),
+                  ),
+                  _kv(
+                    'How much do I borrow?',
+                    AppFormatters.inr(selBorrow, decimals: false),
+                  ),
+                  _kv(
+                    'Monthly loan payment (EMI)?',
+                    AppFormatters.inr(
+                      selLoan['monthly_emi'] as num?,
+                      decimals: false,
+                    ),
+                  ),
+                  _kv(
+                    'Total loan interest?',
+                    AppFormatters.inr(
+                      selLoan['total_interest'] as num?,
+                      decimals: false,
+                    ),
+                  ),
+                  _kv(
+                    'Emergency money set aside?',
+                    AppFormatters.inr(
+                      selAlloc['emergency_reserve'] as num?,
+                      decimals: false,
+                    ),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Projected net worth',
+                                style: TextStyle(fontSize: 11.5),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            FinancialInfoButton(termKey: 'net_worth', size: 15),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        AppFormatters.compactInr(
+                          selOut['final_post_tax_net_worth'] as num?,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // Interactive Debounced What-If Sliders (350ms, cancels stale requests)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Try "What-If" Changes',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    if (_whatIfUpdating)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 8),
+                        child: SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: _resetWhatIf,
+                      child: const Text('Reset'),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Loan interest rate: ${currentRate.toStringAsFixed(1)}% per year',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                Slider(
+                  value: currentRate,
+                  min: 0,
+                  max: 24,
+                  divisions: 48,
+                  onChanged: (v) {
+                    setState(() => _loanRateCtrl.text = v.toStringAsFixed(1));
+                    _scheduleWhatIf();
+                  },
+                ),
+                Text(
+                  'Repayment period: ${_loanTenureMonths.round()} months',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                Slider(
+                  value: _loanTenureMonths.clamp(6, 360),
+                  min: 6,
+                  max: 360,
+                  divisions: 59,
+                  onChanged: (v) {
+                    setState(() => _loanTenureMonths = v);
+                    _scheduleWhatIf();
+                  },
+                ),
+                Text(
+                  'Assumed equity return: ${currentEq.toStringAsFixed(1)}% (not guaranteed)',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                Slider(
+                  value: currentEq,
+                  min: 0,
+                  max: 24,
+                  divisions: 48,
+                  onChanged: (v) {
+                    setState(() => _eqReturnCtrl.text = v.toStringAsFixed(1));
+                    _scheduleWhatIf();
+                  },
+                ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: 12),
         if (suggestions.isNotEmpty) ...[
@@ -1471,12 +2148,29 @@ class _SmartPurchasePlannerScreenState
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            s['strategy_label'].toString(),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isAdv
+                                    ? s['strategy_label'].toString()
+                                    : _friendlyStrategyName(s),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              if (!isAdv)
+                                Text(
+                                  s['strategy_label'].toString(),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         StatusPill(
@@ -1491,7 +2185,7 @@ class _SmartPurchasePlannerScreenState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'EMI: ${AppFormatters.inr(loan['monthly_emi'] as num?, decimals: false)} • APR: ${loan['effective_apr_pct']}% • Cost: ${AppFormatters.compactInr(loan['total_borrowing_cost'] as num?)}',
+                      'Monthly payment: ${AppFormatters.inr(loan['monthly_emi'] as num?, decimals: false)} • APR: ${loan['effective_apr_pct']}% • Cost: ${AppFormatters.compactInr(loan['total_borrowing_cost'] as num?)}',
                       style: const TextStyle(fontSize: 12),
                     ),
                     Text(
@@ -1503,12 +2197,22 @@ class _SmartPurchasePlannerScreenState
                     ),
                     if (be != null &&
                         be['break_even_annual_return_pct'] != null)
-                      Text(
-                        'Break-even gross return: ${be['break_even_annual_return_pct']}% p.a.',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: AppColors.info,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Break-even return: ${be['break_even_annual_return_pct']}% p.a.',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.info,
+                              ),
+                            ),
+                          ),
+                          const FinancialInfoButton(
+                            termKey: 'break_even',
+                            size: 15,
+                          ),
+                        ],
                       ),
                     if (inv['swp_depletion_month'] != null)
                       Text(

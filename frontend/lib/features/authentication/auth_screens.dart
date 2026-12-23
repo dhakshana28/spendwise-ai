@@ -22,23 +22,38 @@ class SplashScreen extends StatelessWidget {
                 color: Colors.white.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(28),
               ),
-              child: const Icon(Icons.account_balance_wallet_rounded, size: 54, color: Colors.white),
+              child: const Icon(
+                Icons.account_balance_wallet_rounded,
+                size: 54,
+                color: Colors.white,
+              ),
             ),
             const SizedBox(height: 20),
             const Text(
               AppConstants.appName,
-              style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: -0.5),
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+                letterSpacing: -0.5,
+              ),
             ),
             const SizedBox(height: 6),
             Text(
               AppConstants.tagline,
-              style: TextStyle(fontSize: 14, color: Colors.white.withValues(alpha: 0.85)),
+              style: TextStyle(
+                fontSize: 14,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
             ),
             const SizedBox(height: 36),
             const SizedBox(
               width: 28,
               height: 28,
-              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+              child: CircularProgressIndicator(
+                color: Colors.white,
+                strokeWidth: 2.5,
+              ),
             ),
           ],
         ),
@@ -121,13 +136,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         Text(
                           title,
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
                         ),
                         const SizedBox(height: 14),
                         Text(
                           body,
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: AppColors.mutedLight, height: 1.45),
+                          style: Theme.of(context).textTheme.bodyLarge
+                              ?.copyWith(
+                                color: AppColors.mutedLight,
+                                height: 1.45,
+                              ),
                         ),
                       ],
                     );
@@ -144,7 +164,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     width: _page == i ? 24 : 8,
                     height: 8,
                     decoration: BoxDecoration(
-                      color: _page == i ? AppColors.primary : AppColors.borderLight,
+                      color: _page == i
+                          ? AppColors.primary
+                          : AppColors.borderLight,
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
@@ -156,7 +178,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   if (isLast) {
                     await auth.completeOnboarding();
                   } else {
-                    _controller.nextPage(duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+                    _controller.nextPage(
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOut,
+                    );
                   }
                 },
                 child: Text(isLast ? 'Get Started' : 'Continue'),
@@ -195,7 +220,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final auth = context.read<AuthController>();
     setState(() {
       _testingServer = true;
-      _serverStatus = 'Checking cloud server (free tier cold start may take ~30–60s)...';
+      _serverStatus =
+          'Checking cloud server (free tier cold start may take ~30–60s)...';
     });
     try {
       final health = await auth.api.checkHealth();
@@ -228,9 +254,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final (isLoading, authError) = context.select<AuthController, (bool, String?)>(
-      (a) => (a.isLoading, a.error),
-    );
+    final (isLoading, authError) = context
+        .select<AuthController, (bool, String?)>((a) => (a.isLoading, a.error));
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -247,20 +272,34 @@ class _LoginScreenState extends State<LoginScreen> {
                     color: AppColors.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Icon(Icons.account_balance_wallet_rounded, color: AppColors.primary, size: 30),
+                  child: const Icon(
+                    Icons.account_balance_wallet_rounded,
+                    color: AppColors.primary,
+                    size: 30,
+                  ),
                 ),
                 const SizedBox(height: 18),
-                Text('Welcome back', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+                Text(
+                  'Welcome back',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 Text(
                   'Sign in securely with your SpendWise AI account.',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.mutedLight),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: AppColors.mutedLight),
                 ),
                 const SizedBox(height: 24),
                 TextFormField(
                   controller: _emailCtrl,
                   keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email Address', prefixIcon: Icon(Icons.email_outlined)),
+                  decoration: const InputDecoration(
+                    labelText: 'Email Address',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
                   validator: AppValidators.email,
                 ),
                 const SizedBox(height: 14),
@@ -271,18 +310,25 @@ class _LoginScreenState extends State<LoginScreen> {
                     labelText: 'Password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
-                      icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),
                   ),
-                  validator: (v) => AppValidators.requiredField(v, label: 'Password'),
+                  validator: (v) =>
+                      AppValidators.requiredField(v, label: 'Password'),
                 ),
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     onPressed: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+                      MaterialPageRoute(
+                        builder: (_) => const ForgotPasswordScreen(),
+                      ),
                     ),
                     child: const Text('Forgot password?'),
                   ),
@@ -297,9 +343,21 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.error_outline, color: AppColors.expense, size: 18),
+                        const Icon(
+                          Icons.error_outline,
+                          color: AppColors.expense,
+                          size: 18,
+                        ),
                         const SizedBox(width: 8),
-                        Expanded(child: Text(authError, style: const TextStyle(color: AppColors.expense, fontSize: 13))),
+                        Expanded(
+                          child: Text(
+                            authError,
+                            style: const TextStyle(
+                              color: AppColors.expense,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -308,7 +366,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 FilledButton(
                   onPressed: isLoading ? null : _submit,
                   child: isLoading
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
                       : const Text('Sign In'),
                 ),
                 const SizedBox(height: 16),
@@ -319,7 +384,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     TextButton(
                       onPressed: () => Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                        MaterialPageRoute(
+                          builder: (_) => const RegisterScreen(),
+                        ),
                       ),
                       child: const Text('Create account'),
                     ),
@@ -328,13 +395,23 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 12),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
-                  title: const Text('Cloud Connection Status', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.mutedLight)),
+                  title: const Text(
+                    'Cloud Connection Status',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.mutedLight,
+                    ),
+                  ),
                   children: [
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
                         AppConstants.productionApiBaseUrl,
-                        style: const TextStyle(fontSize: 11.5, color: AppColors.mutedLight),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.mutedLight,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -343,7 +420,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: OutlinedButton.icon(
                         onPressed: _testingServer ? null : _testConnection,
                         icon: _testingServer
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
                             : const Icon(Icons.cloud_done_outlined, size: 17),
                         label: const Text('Test Cloud Connection'),
                       ),
@@ -354,7 +437,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         _serverStatus!,
                         style: TextStyle(
                           fontSize: 12,
-                          color: _serverStatus!.startsWith('Connected:') ? AppColors.income : AppColors.warning,
+                          color: _serverStatus!.startsWith('Connected:')
+                              ? AppColors.income
+                              : AppColors.warning,
                         ),
                       ),
                     ],
@@ -418,9 +503,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final (isLoading, authError) = context.select<AuthController, (bool, String?)>(
-      (a) => (a.isLoading, a.error),
-    );
+    final (isLoading, authError) = context
+        .select<AuthController, (bool, String?)>((a) => (a.isLoading, a.error));
     final busy = _submitting || isLoading;
     return Scaffold(
       appBar: AppBar(title: const Text('Create Account')),
@@ -432,14 +516,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
             children: [
               TextFormField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(labelText: 'Full Name', prefixIcon: Icon(Icons.person_outline)),
-                validator: (v) => AppValidators.requiredField(v, label: 'Full name'),
+                decoration: const InputDecoration(
+                  labelText: 'Full Name',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+                validator: (v) =>
+                    AppValidators.requiredField(v, label: 'Full name'),
               ),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _emailCtrl,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Email Address', prefixIcon: Icon(Icons.email_outlined)),
+                decoration: const InputDecoration(
+                  labelText: 'Email Address',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
                 validator: AppValidators.email,
               ),
               const SizedBox(height: 14),
@@ -450,7 +541,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   labelText: 'Strong Password',
                   prefixIcon: const Icon(Icons.lock_outline),
                   suffixIcon: IconButton(
-                    icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                    icon: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
                     onPressed: () => setState(() => _obscure = !_obscure),
                   ),
                 ),
@@ -460,18 +555,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
               TextFormField(
                 controller: _confirmCtrl,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'Confirm Password', prefixIcon: Icon(Icons.lock_reset_outlined)),
-                validator: (v) => v != _passCtrl.text ? 'Passwords do not match' : null,
+                decoration: const InputDecoration(
+                  labelText: 'Confirm Password',
+                  prefixIcon: Icon(Icons.lock_reset_outlined),
+                ),
+                validator: (v) =>
+                    v != _passCtrl.text ? 'Passwords do not match' : null,
               ),
               if (authError != null) ...[
                 const SizedBox(height: 12),
-                Text(authError, style: const TextStyle(color: AppColors.expense)),
+                Text(
+                  authError,
+                  style: const TextStyle(color: AppColors.expense),
+                ),
               ],
               const SizedBox(height: 22),
               FilledButton(
                 onPressed: busy ? null : _submit,
                 child: busy
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
                     : const Text('Create Account'),
               ),
             ],
@@ -511,9 +620,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ? Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.mark_email_read_rounded, size: 56, color: AppColors.primary),
+                  const Icon(
+                    Icons.mark_email_read_rounded,
+                    size: 56,
+                    color: AppColors.primary,
+                  ),
                   const SizedBox(height: 16),
-                  Text('Check your email', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                  Text(
+                    'Check your email',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     'A Firebase password reset link has been sent to ${_emailCtrl.text.trim()}.',
@@ -521,7 +639,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     style: const TextStyle(color: AppColors.mutedLight),
                   ),
                   const SizedBox(height: 24),
-                  FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Back to Sign In')),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Back to Sign In'),
+                  ),
                 ],
               )
             : Form(
@@ -529,12 +650,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Enter your registered email address to receive a password reset link.'),
+                    const Text(
+                      'Enter your registered email address to receive a password reset link.',
+                    ),
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _emailCtrl,
                       keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(labelText: 'Email Address'),
+                      decoration: const InputDecoration(
+                        labelText: 'Email Address',
+                      ),
                       validator: AppValidators.email,
                     ),
                     const SizedBox(height: 20),
@@ -546,17 +671,28 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                               final auth = context.read<AuthController>();
                               final messenger = ScaffoldMessenger.of(context);
                               setState(() => _busy = true);
-                              final err = await auth.sendPasswordReset(_emailCtrl.text);
+                              final err = await auth.sendPasswordReset(
+                                _emailCtrl.text,
+                              );
                               if (!mounted) return;
                               setState(() => _busy = false);
                               if (err != null) {
-                                messenger.showSnackBar(SnackBar(content: Text(err)));
+                                messenger.showSnackBar(
+                                  SnackBar(content: Text(err)),
+                                );
                               } else {
                                 setState(() => _submitted = true);
                               }
                             },
                       child: _busy
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
                           : const Text('Send Reset Link'),
                     ),
                   ],
@@ -580,11 +716,17 @@ class EmailVerificationScreen extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.verified_user_outlined, size: 64, color: AppColors.primary),
+            const Icon(
+              Icons.verified_user_outlined,
+              size: 64,
+              color: AppColors.primary,
+            ),
             const SizedBox(height: 16),
             Text(
               'Verify ${auth.email ?? "your email"}',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
             const Text(
@@ -598,7 +740,10 @@ class EmailVerificationScreen extends StatelessWidget {
               child: const Text('I Have Verified My Email'),
             ),
             const SizedBox(height: 12),
-            TextButton(onPressed: () => auth.signOut(), child: const Text('Sign Out')),
+            TextButton(
+              onPressed: () => auth.signOut(),
+              child: const Text('Sign Out'),
+            ),
           ],
         ),
       ),

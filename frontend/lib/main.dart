@@ -13,6 +13,7 @@ import 'features/authentication/auth_screens.dart';
 import 'features/dashboard/home_dashboard_screen.dart';
 import 'features/planner/planner_hub_screen.dart';
 import 'features/profile/profile_screens.dart';
+import 'l10n/app_strings.dart';
 import 'providers/app_providers.dart';
 
 Future<void> main() async {
@@ -25,6 +26,7 @@ Future<void> main() async {
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => ThemeController()),
+        ChangeNotifierProvider(create: (_) => ExperienceController()),
         ChangeNotifierProvider(
           create: (_) => AuthController(storage: storage, api: api),
         ),
@@ -91,6 +93,9 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.select<ExperienceController, String>(
+      (e) => e.languageCode,
+    );
     return Scaffold(
       body: IndexedStack(index: _index, children: _pages),
       bottomNavigationBar: SafeArea(
@@ -98,31 +103,31 @@ class _MainShellState extends State<MainShell> {
         child: NavigationBar(
           selectedIndex: _index,
           onDestinationSelected: (i) => setState(() => _index = i),
-          destinations: const [
+          destinations: [
             NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home_rounded),
-              label: 'Home',
+              icon: const Icon(Icons.home_outlined),
+              selectedIcon: const Icon(Icons.home_rounded),
+              label: AppStrings.t(lang, 'navHome'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.account_balance_outlined),
-              selectedIcon: Icon(Icons.account_balance_rounded),
-              label: 'Accounts',
+              icon: const Icon(Icons.account_balance_outlined),
+              selectedIcon: const Icon(Icons.account_balance_rounded),
+              label: AppStrings.t(lang, 'navAccounts'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.tune_outlined),
-              selectedIcon: Icon(Icons.tune_rounded),
-              label: 'Planner',
+              icon: const Icon(Icons.tune_outlined),
+              selectedIcon: const Icon(Icons.tune_rounded),
+              label: AppStrings.t(lang, 'navPlanner'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.auto_awesome_outlined),
-              selectedIcon: Icon(Icons.auto_awesome_rounded),
-              label: 'AI',
+              icon: const Icon(Icons.auto_awesome_outlined),
+              selectedIcon: const Icon(Icons.auto_awesome_rounded),
+              label: AppStrings.t(lang, 'navAi'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.person_outline_rounded),
-              selectedIcon: Icon(Icons.person_rounded),
-              label: 'Profile',
+              icon: const Icon(Icons.person_outline_rounded),
+              selectedIcon: const Icon(Icons.person_rounded),
+              label: AppStrings.t(lang, 'navProfile'),
             ),
           ],
         ),

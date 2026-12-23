@@ -39,19 +39,26 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     try {
       final api = context.read<AuthController>().api;
       final res = await Future.wait([
-        api.get('/transactions', query: {
-          'search': _search,
-          'transaction_type': _typeFilter,
-          'page_size': 100,
-        }),
+        api.get(
+          '/transactions',
+          query: {
+            'search': _search,
+            'transaction_type': _typeFilter,
+            'page_size': 100,
+          },
+        ),
         api.get('/accounts'),
       ]);
       if (mounted) {
         setState(() {
           _items = List<Map<String, dynamic>>.from(
-            ((res[0] as Map)['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+            ((res[0] as Map)['items'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
           );
-          _accounts = List<Map<String, dynamic>>.from((res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)));
+          _accounts = List<Map<String, dynamic>>.from(
+            (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+          );
           _loading = false;
         });
       }
@@ -68,14 +75,17 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   Future<void> _addEdit([Map<String, dynamic>? existing]) async {
     if (_accounts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add a bank account or cash wallet first.')),
+        const SnackBar(
+          content: Text('Add a bank account or cash wallet first.'),
+        ),
       );
       return;
     }
     final changed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _AddEditTransactionSheet(accounts: _accounts, existing: existing),
+      builder: (_) =>
+          _AddEditTransactionSheet(accounts: _accounts, existing: existing),
     );
     if (changed == true && mounted) {
       context.read<AuthController>().triggerRefresh();
@@ -95,7 +105,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             onPressed: () async {
               final changed = await Navigator.push<bool>(
                 context,
-                MaterialPageRoute(builder: (_) => const StatementUploadScreen()),
+                MaterialPageRoute(
+                  builder: (_) => const StatementUploadScreen(),
+                ),
               );
               if (changed == true) _load();
             },
@@ -148,53 +160,65 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             child: _loading
                 ? const LoadingSkeletonList()
                 : _error != null
-                    ? ErrorBannerView(message: _error!, onRetry: _load)
-                    : _items.isEmpty
-                        ? EmptyStateView(
-                            icon: Icons.receipt_long_outlined,
-                            title: 'No Transactions Found',
-                            message: 'Record income, expenses, or upload a bank statement CSV/PDF.',
-                            actionLabel: 'Add Transaction',
-                            onAction: _addEdit,
-                          )
-                        : RefreshIndicator(
-                            onRefresh: _load,
-                            child: ListView.builder(
-                              padding: const EdgeInsets.all(16),
-                              itemCount: _items.length,
-                              itemBuilder: (_, i) {
-                                final t = _items[i];
-                                return Dismissible(
-                                  key: ValueKey(t['id']),
-                                  direction: t['transfer_id'] != null ? DismissDirection.none : DismissDirection.endToStart,
-                                  background: Container(
-                                    alignment: Alignment.centerRight,
-                                    padding: const EdgeInsets.only(right: 20),
-                                    margin: const EdgeInsets.only(bottom: 8),
-                                    decoration: BoxDecoration(color: AppColors.expense, borderRadius: BorderRadius.circular(16)),
-                                    child: const Icon(Icons.delete_outline, color: Colors.white),
-                                  ),
-                                  confirmDismiss: (_) => confirmDestructiveAction(
-                                    context,
-                                    title: 'Delete Transaction',
-                                    message: 'Deleting updates the account balance automatically.',
-                                  ),
-                                  onDismissed: (_) async {
-                                    final auth = context.read<AuthController>();
-                                    await auth.api.delete('/transactions/${t['id']}');
-                                    if (mounted) {
-                                      auth.triggerRefresh();
-                                      _load();
-                                    }
-                                  },
-                                  child: TransactionTile(
-                                    txn: t,
-                                    onTap: t['transfer_id'] != null ? null : () => _addEdit(t),
-                                  ),
-                                );
-                              },
+                ? ErrorBannerView(message: _error!, onRetry: _load)
+                : _items.isEmpty
+                ? EmptyStateView(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'No Transactions Found',
+                    message:
+                        'Record income, expenses, or upload a bank statement CSV/PDF.',
+                    actionLabel: 'Add Transaction',
+                    onAction: _addEdit,
+                  )
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _items.length,
+                      itemBuilder: (_, i) {
+                        final t = _items[i];
+                        return Dismissible(
+                          key: ValueKey(t['id']),
+                          direction: t['transfer_id'] != null
+                              ? DismissDirection.none
+                              : DismissDirection.endToStart,
+                          background: Container(
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 20),
+                            margin: const EdgeInsets.only(bottom: 8),
+                            decoration: BoxDecoration(
+                              color: AppColors.expense,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: const Icon(
+                              Icons.delete_outline,
+                              color: Colors.white,
                             ),
                           ),
+                          confirmDismiss: (_) => confirmDestructiveAction(
+                            context,
+                            title: 'Delete Transaction',
+                            message:
+                                'Deleting updates the account balance automatically.',
+                          ),
+                          onDismissed: (_) async {
+                            final auth = context.read<AuthController>();
+                            await auth.api.delete('/transactions/${t['id']}');
+                            if (mounted) {
+                              auth.triggerRefresh();
+                              _load();
+                            }
+                          },
+                          child: TransactionTile(
+                            txn: t,
+                            onTap: t['transfer_id'] != null
+                                ? null
+                                : () => _addEdit(t),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),
@@ -214,7 +238,8 @@ class _AddEditTransactionSheet extends StatefulWidget {
   final Map<String, dynamic>? existing;
 
   @override
-  State<_AddEditTransactionSheet> createState() => _AddEditTransactionSheetState();
+  State<_AddEditTransactionSheet> createState() =>
+      _AddEditTransactionSheetState();
 }
 
 class _AddEditTransactionSheetState extends State<_AddEditTransactionSheet> {
@@ -260,14 +285,20 @@ class _AddEditTransactionSheetState extends State<_AddEditTransactionSheet> {
   Future<void> _predictCategory() async {
     if (_descCtrl.text.trim().length < 3) return;
     try {
-      final res = await context.read<AuthController>().api.post('/transactions/categorize', data: {
-        'description': _descCtrl.text.trim(),
-        'transaction_type': _type,
-      }) as Map<String, dynamic>;
+      final res =
+          await context.read<AuthController>().api.post(
+                '/transactions/categorize',
+                data: {
+                  'description': _descCtrl.text.trim(),
+                  'transaction_type': _type,
+                },
+              )
+              as Map<String, dynamic>;
       if (mounted) {
         setState(() {
           _category = res['category']?.toString();
-          _aiHint = 'Suggested: ${res['category']} (${res['source']}, ${((res['confidence'] as num? ?? 0) * 100).round()}%)';
+          _aiHint =
+              'Suggested: ${res['category']} (${res['source']}, ${((res['confidence'] as num? ?? 0) * 100).round()}%)';
         });
       }
     } catch (_) {}
@@ -289,13 +320,20 @@ class _AddEditTransactionSheetState extends State<_AddEditTransactionSheet> {
         'is_essential': _essential,
       };
       if (widget.existing != null) {
-        await api.patch('/transactions/${widget.existing!['id']}', data: payload);
+        await api.patch(
+          '/transactions/${widget.existing!['id']}',
+          data: payload,
+        );
       } else {
         await api.post('/transactions', data: payload);
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -306,10 +344,17 @@ class _AddEditTransactionSheetState extends State<_AddEditTransactionSheet> {
     final cats = _type == 'income' || _type == 'refund'
         ? AppConstants.incomeCategories
         : AppConstants.expenseCategories;
-    final effectiveCat = (_category != null && cats.contains(_category)) ? _category : null;
+    final effectiveCat = (_category != null && cats.contains(_category))
+        ? _category
+        : null;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 20),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -317,27 +362,58 @@ class _AddEditTransactionSheetState extends State<_AddEditTransactionSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(widget.existing == null ? 'Add Transaction' : 'Edit Transaction', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(
+                widget.existing == null
+                    ? 'Add Transaction'
+                    : 'Edit Transaction',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: _accountId,
-                decoration: const InputDecoration(labelText: 'Account / Wallet'),
+                decoration: const InputDecoration(
+                  labelText: 'Account / Wallet',
+                ),
                 items: widget.accounts
-                    .map((a) => DropdownMenuItem(value: a['id'].toString(), child: Text(a['nickname'].toString())))
+                    .map(
+                      (a) => DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(a['nickname'].toString()),
+                      ),
+                    )
                     .toList(),
                 onChanged: (v) => setState(() => _accountId = v),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: _type,
-                decoration: const InputDecoration(labelText: 'Transaction Type'),
+                decoration: const InputDecoration(
+                  labelText: 'Transaction Type',
+                ),
                 items: const [
-                  DropdownMenuItem(value: 'expense', child: Text('Consumption Expense')),
+                  DropdownMenuItem(
+                    value: 'expense',
+                    child: Text('Consumption Expense'),
+                  ),
                   DropdownMenuItem(value: 'income', child: Text('Income')),
-                  DropdownMenuItem(value: 'loan_principal', child: Text('Loan Principal Repayment')),
-                  DropdownMenuItem(value: 'loan_interest', child: Text('Loan Interest')),
-                  DropdownMenuItem(value: 'investment_contribution', child: Text('Investment Contribution')),
-                  DropdownMenuItem(value: 'investment_withdrawal', child: Text('Investment Withdrawal')),
+                  DropdownMenuItem(
+                    value: 'loan_principal',
+                    child: Text('Loan Principal Repayment'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'loan_interest',
+                    child: Text('Loan Interest'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'investment_contribution',
+                    child: Text('Investment Contribution'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'investment_withdrawal',
+                    child: Text('Investment Withdrawal'),
+                  ),
                   DropdownMenuItem(value: 'refund', child: Text('Refund')),
                 ],
                 onChanged: (v) => setState(() {
@@ -352,39 +428,76 @@ class _AddEditTransactionSheetState extends State<_AddEditTransactionSheet> {
                   labelText: 'Description',
                   suffixIcon: IconButton(
                     tooltip: 'Auto-categorise using AI',
-                    icon: const Icon(Icons.auto_awesome_rounded, color: AppColors.primary),
+                    icon: const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: AppColors.primary,
+                    ),
                     onPressed: _predictCategory,
                   ),
                 ),
-                validator: (v) => AppValidators.requiredField(v, label: 'Description'),
+                validator: (v) =>
+                    AppValidators.requiredField(v, label: 'Description'),
               ),
               if (_aiHint != null) ...[
                 const SizedBox(height: 6),
-                Text(_aiHint!, style: const TextStyle(fontSize: 11.5, color: AppColors.primary, fontWeight: FontWeight.w600)),
+                Text(
+                  _aiHint!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ],
               const SizedBox(height: 12),
               TextFormField(
                 controller: _amtCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Amount (INR)', prefixText: '₹ '),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Amount (INR)',
+                  prefixText: '₹ ',
+                ),
                 validator: AppValidators.positiveAmount,
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: effectiveCat,
-                decoration: const InputDecoration(labelText: 'Category (leave blank for auto-ML)'),
-                items: cats.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                decoration: const InputDecoration(
+                  labelText: 'Category (leave blank for auto-ML)',
+                ),
+                items: cats
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
                 onChanged: (v) => setState(() => _category = v),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _dateCtrl,
-                decoration: const InputDecoration(labelText: 'Date (YYYY-MM-DD)'),
+                decoration: const InputDecoration(
+                  labelText: 'Date (YYYY-MM-DD)',
+                ),
                 validator: (v) => AppValidators.requiredField(v, label: 'Date'),
               ),
-              SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Essential expense'), value: _essential, onChanged: (v) => setState(() => _essential = v)),
-              SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Recurring transaction'), value: _recurring, onChanged: (v) => setState(() => _recurring = v)),
-              FilledButton(onPressed: _saving ? null : _save, child: _saving ? const CircularProgressIndicator(color: Colors.white) : const Text('Save Transaction')),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Essential expense'),
+                value: _essential,
+                onChanged: (v) => setState(() => _essential = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Recurring transaction'),
+                value: _recurring,
+                onChanged: (v) => setState(() => _recurring = v),
+              ),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text('Save Transaction'),
+              ),
             ],
           ),
         ),
@@ -423,11 +536,16 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
 
   Future<void> _loadAccounts() async {
     try {
-      final list = await context.read<AuthController>().api.get('/accounts') as List;
+      final list =
+          await context.read<AuthController>().api.get('/accounts') as List;
       if (mounted) {
         setState(() {
-          _accounts = List<Map<String, dynamic>>.from(list.map((e) => Map<String, dynamic>.from(e as Map)));
-          if (_accounts.isNotEmpty) _accountId = _accounts.first['id'].toString();
+          _accounts = List<Map<String, dynamic>>.from(
+            list.map((e) => Map<String, dynamic>.from(e as Map)),
+          );
+          if (_accounts.isNotEmpty) {
+            _accountId = _accounts.first['id'].toString();
+          }
         });
       }
     } catch (e) {
@@ -457,22 +575,35 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
       final ext = (f.extension ?? '').toLowerCase();
       Map<String, dynamic> result;
 
-      if ((ext == 'jpg' || ext == 'jpeg' || ext == 'png') && OnDeviceOcrService.instance.isSupported) {
-        final ocr = await OnDeviceOcrService.instance.extractFromImage(filePath);
+      if ((ext == 'jpg' || ext == 'jpeg' || ext == 'png') &&
+          OnDeviceOcrService.instance.isSupported) {
+        final ocr = await OnDeviceOcrService.instance.extractFromImage(
+          filePath,
+        );
         if (ocr.text.trim().isEmpty) {
-          throw ApiException(message: ocr.warnings.isNotEmpty ? ocr.warnings.first : 'No text detected in image.');
+          throw ApiException(
+            message: ocr.warnings.isNotEmpty
+                ? ocr.warnings.first
+                : 'No text detected in image.',
+          );
         }
-        final res = await auth.api.post('/statements/parse-text', data: {
-          'account_id': _accountId!,
-          'filename': f.name,
-          'raw_text': ocr.text,
-          'page_count': ocr.pageCount,
-          'bank_format': _bankFormat,
-          'ocr_engine': 'google_mlkit_on_device',
-        });
+        final res = await auth.api.post(
+          '/statements/parse-text',
+          data: {
+            'account_id': _accountId!,
+            'filename': f.name,
+            'raw_text': ocr.text,
+            'page_count': ocr.pageCount,
+            'bank_format': _bankFormat,
+            'ocr_engine': 'google_mlkit_on_device',
+          },
+        );
         result = Map<String, dynamic>.from(res as Map);
         if (ocr.warnings.isNotEmpty) {
-          result['warnings'] = [...(result['warnings'] as List? ?? []), ...ocr.warnings];
+          result['warnings'] = [
+            ...(result['warnings'] as List? ?? []),
+            ...ocr.warnings,
+          ];
         }
       } else {
         final res = await auth.api.uploadStatement(
@@ -484,24 +615,33 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
         );
         result = Map<String, dynamic>.from(res as Map);
 
-        final isScannedPdf = ext == 'pdf' &&
+        final isScannedPdf =
+            ext == 'pdf' &&
             result['is_scanned'] == true &&
             (result['extracted_count'] as num? ?? 0) == 0 &&
             _passCtrl.text.trim().isEmpty;
         if (isScannedPdf && OnDeviceOcrService.instance.isSupported) {
-          final ocr = await OnDeviceOcrService.instance.extractFromPdf(filePath);
+          final ocr = await OnDeviceOcrService.instance.extractFromPdf(
+            filePath,
+          );
           if (ocr.text.trim().isNotEmpty) {
-            final ocrRes = await auth.api.post('/statements/parse-text', data: {
-              'account_id': _accountId!,
-              'filename': f.name,
-              'raw_text': ocr.text,
-              'page_count': ocr.pageCount,
-              'bank_format': _bankFormat,
-              'ocr_engine': 'google_mlkit_on_device_pdf',
-            });
+            final ocrRes = await auth.api.post(
+              '/statements/parse-text',
+              data: {
+                'account_id': _accountId!,
+                'filename': f.name,
+                'raw_text': ocr.text,
+                'page_count': ocr.pageCount,
+                'bank_format': _bankFormat,
+                'ocr_engine': 'google_mlkit_on_device_pdf',
+              },
+            );
             result = Map<String, dynamic>.from(ocrRes as Map);
             if (ocr.warnings.isNotEmpty) {
-              result['warnings'] = [...(result['warnings'] as List? ?? []), ...ocr.warnings];
+              result['warnings'] = [
+                ...(result['warnings'] as List? ?? []),
+                ...ocr.warnings,
+              ];
             }
           }
         }
@@ -527,31 +667,44 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
     final parsed = _parsed;
     if (parsed == null) return;
     final txns = List<Map<String, dynamic>>.from(
-      (parsed['transactions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      (parsed['transactions'] as List? ?? []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
     ).where((t) => t['selected_for_import'] != false).toList();
     if (txns.isEmpty) return;
     setState(() => _busy = true);
     try {
-      final res = await context.read<AuthController>().api.post('/statements/confirm', data: {
-        'import_id': parsed['id'],
-        'account_id': _accountId,
-        'skip_duplicates': true,
-        'rows': txns
-            .map((t) => {
-                  'transaction_date': t['transaction_date'],
-                  'description': t['description'],
-                  'amount': t['amount'],
-                  'transaction_type': t['transaction_type'],
-                  'category': t['suggested_category'],
-                  'reference': t['reference'],
-                  'is_essential': t['is_essential'] ?? true,
-                })
-            .toList(),
-      }) as Map<String, dynamic>;
+      final res =
+          await context.read<AuthController>().api.post(
+                '/statements/confirm',
+                data: {
+                  'import_id': parsed['id'],
+                  'account_id': _accountId,
+                  'skip_duplicates': true,
+                  'rows': txns
+                      .map(
+                        (t) => {
+                          'transaction_date': t['transaction_date'],
+                          'description': t['description'],
+                          'amount': t['amount'],
+                          'transaction_type': t['transaction_type'],
+                          'category': t['suggested_category'],
+                          'reference': t['reference'],
+                          'is_essential': t['is_essential'] ?? true,
+                        },
+                      )
+                      .toList(),
+                },
+              )
+              as Map<String, dynamic>;
       if (mounted) {
         context.read<AuthController>().triggerRefresh();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Imported ${res['imported_count']} transaction(s). Skipped ${res['skipped_duplicates']} duplicate(s).')),
+          SnackBar(
+            content: Text(
+              'Imported ${res['imported_count']} transaction(s). Skipped ${res['skipped_duplicates']} duplicate(s).',
+            ),
+          ),
         );
         Navigator.pop(context, true);
       }
@@ -565,9 +718,13 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
   @override
   Widget build(BuildContext context) {
     final txns = List<Map<String, dynamic>>.from(
-      ((_parsed?['transactions'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      ((_parsed?['transactions'] as List?) ?? []).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
     );
-    final warnings = List<String>.from(((_parsed?['warnings'] as List?) ?? []).map((e) => e.toString()));
+    final warnings = List<String>.from(
+      ((_parsed?['warnings'] as List?) ?? []).map((e) => e.toString()),
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('Bank Statement Import')),
@@ -575,14 +732,22 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           const DisclaimerChip(
-            text: 'Supports digital PDF, CSV (SBI, HDFC, ICICI, Axis & Generic), plus on-device Google ML Kit OCR for scanned PDFs and photos (zero cloud OCR cost). Never asks for banking passwords or PINs.',
+            text:
+                'Supports digital PDF, CSV (SBI, HDFC, ICICI, Axis & Generic), plus on-device Google ML Kit OCR for scanned PDFs and photos (zero cloud OCR cost). Never asks for banking passwords or PINs.',
           ),
           const SizedBox(height: 14),
           if (_accounts.isNotEmpty)
             DropdownButtonFormField<String>(
               initialValue: _accountId,
               decoration: const InputDecoration(labelText: 'Target Account'),
-              items: _accounts.map((a) => DropdownMenuItem(value: a['id'].toString(), child: Text(a['nickname'].toString()))).toList(),
+              items: _accounts
+                  .map(
+                    (a) => DropdownMenuItem(
+                      value: a['id'].toString(),
+                      child: Text(a['nickname'].toString()),
+                    ),
+                  )
+                  .toList(),
               onChanged: (v) => setState(() => _accountId = v),
             ),
           const SizedBox(height: 12),
@@ -590,11 +755,17 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
             initialValue: _bankFormat,
             decoration: const InputDecoration(labelText: 'Bank Format Preset'),
             items: const [
-              DropdownMenuItem(value: 'sbi', child: Text('SBI (State Bank of India)')),
+              DropdownMenuItem(
+                value: 'sbi',
+                child: Text('SBI (State Bank of India)'),
+              ),
               DropdownMenuItem(value: 'hdfc', child: Text('HDFC Bank')),
               DropdownMenuItem(value: 'icici', child: Text('ICICI Bank')),
               DropdownMenuItem(value: 'axis', child: Text('Axis Bank')),
-              DropdownMenuItem(value: 'generic', child: Text('Generic Auto-Detect')),
+              DropdownMenuItem(
+                value: 'generic',
+                child: Text('Generic Auto-Detect'),
+              ),
             ],
             onChanged: (v) => setState(() => _bankFormat = v!),
           ),
@@ -611,7 +782,11 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
           FilledButton.icon(
             onPressed: _busy ? null : _pickAndParse,
             icon: const Icon(Icons.upload_file_rounded),
-            label: Text(_busy ? 'Processing...' : 'Select Statement File (PDF / CSV / Image)'),
+            label: Text(
+              _busy
+                  ? 'Processing...'
+                  : 'Select Statement File (PDF / CSV / Image)',
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -625,19 +800,36 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Extraction Summary (${_parsed!['bank_format']})', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(
+                      'Extraction Summary (${_parsed!['bank_format']})',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                     const SizedBox(height: 6),
-                    Text('Extracted: ${_parsed!['extracted_count']} | Duplicates flagged: ${_parsed!['duplicate_count']} | Pages: ${_parsed!['page_count']}'),
+                    Text(
+                      'Extracted: ${_parsed!['extracted_count']} | Duplicates flagged: ${_parsed!['duplicate_count']} | Pages: ${_parsed!['page_count']}',
+                    ),
                     if (_parsed!['reconciled'] != null)
                       Text(
-                        _parsed!['reconciled'] == true ? 'Opening/Closing Balance: Reconciled' : 'Opening/Closing Balance: Mismatch warning',
-                        style: TextStyle(color: _parsed!['reconciled'] == true ? AppColors.income : AppColors.warning, fontWeight: FontWeight.w600),
+                        _parsed!['reconciled'] == true
+                            ? 'Opening/Closing Balance: Reconciled'
+                            : 'Opening/Closing Balance: Mismatch warning',
+                        style: TextStyle(
+                          color: _parsed!['reconciled'] == true
+                              ? AppColors.income
+                              : AppColors.warning,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                   ],
                 ),
               ),
             ),
-            ...warnings.map((w) => Padding(padding: const EdgeInsets.only(top: 8), child: DisclaimerChip(text: w))),
+            ...warnings.map(
+              (w) => Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: DisclaimerChip(text: w),
+              ),
+            ),
             const SizedBox(height: 12),
             if (txns.isNotEmpty) ...[
               SectionHeader(title: 'Review Extracted Transactions'),
@@ -652,19 +844,29 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                         t['selected_for_import'] = v ?? false;
                       });
                     },
-                    title: Text(t['description'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                      t['description'].toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(
                       '${t['transaction_date']} • ${t['suggested_category']}${t['needs_manual_review'] == true ? ' • REVIEW' : ''}${t['is_duplicate'] == true ? ' • DUPLICATE' : ''}',
                       style: TextStyle(
                         fontSize: 12,
-                        color: (t['is_duplicate'] == true || t['needs_manual_review'] == true) ? AppColors.warning : null,
+                        color:
+                            (t['is_duplicate'] == true ||
+                                t['needs_manual_review'] == true)
+                            ? AppColors.warning
+                            : null,
                       ),
                     ),
                     secondary: Text(
                       AppFormatters.inr(t['amount'] as num?, decimals: false),
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color: t['direction'] == 'credit' ? AppColors.income : AppColors.expense,
+                        color: t['direction'] == 'credit'
+                            ? AppColors.income
+                            : AppColors.expense,
                       ),
                     ),
                   ),

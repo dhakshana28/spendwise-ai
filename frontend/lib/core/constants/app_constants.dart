@@ -12,7 +12,8 @@ class AppConstants {
       'https://spendwise-ai-backend-o84l.onrender.com/api/v1';
 
   /// Previous misrouted Render hostname to purge if cached in older installs.
-  static const String deprecatedWrongRenderHost = 'spendwise-ai-backend.onrender.com';
+  static const String deprecatedWrongRenderHost =
+      'spendwise-ai-backend.onrender.com';
 
   /// Build-time environment flag: defaults to `production` in release builds.
   static const String apiEnv = String.fromEnvironment(
@@ -20,7 +21,8 @@ class AppConstants {
     defaultValue: kReleaseMode ? 'production' : 'development',
   );
 
-  static bool get isProduction => apiEnv.toLowerCase() == 'production' || kReleaseMode;
+  static bool get isProduction =>
+      apiEnv.toLowerCase() == 'production' || kReleaseMode;
 
   /// Optional override via `--dart-define=API_BASE_URL=...`; defaults to verified production URL.
   static const String configuredApiBaseUrl = String.fromEnvironment(

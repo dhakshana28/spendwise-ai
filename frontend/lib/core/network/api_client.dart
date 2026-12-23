@@ -393,13 +393,13 @@ class ApiClient {
       return ApiException(
         code: 'localhost_unreachable',
         message:
-            'Cannot reach $_baseUrl from this device. On a physical phone, use your deployed HTTPS cloud backend URL instead of localhost.',
+            'We could not connect to the local server. Please connect to the SpendWise cloud service and try again.',
       );
     }
     return ApiException(
       code: 'network_error',
       message:
-          'Unable to reach SpendWise cloud server at $_baseUrl. Check mobile data or Wi-Fi and retry (sleeping cloud servers can take 30–60s to wake up).',
+          'Unable to connect right now. Please check your internet connection and try again.',
     );
   }
 
@@ -490,10 +490,9 @@ class ApiClient {
       }
     } catch (_) {}
     if (res.statusCode == 404) {
-      final path = res.request?.url.toString() ?? _baseUrl;
       return ApiException(
         message:
-            'Endpoint not found (404): $path. Verify the deployed backend is the SpendWise AI /api/v1 server.',
+            'This feature could not be reached right now. Please try again in a moment.',
         statusCode: 404,
         code: 'not_found',
       );
@@ -501,7 +500,7 @@ class ApiClient {
     if (res.statusCode == 401) {
       return ApiException(
         message:
-            'Session expired or invalid credentials. Please sign in again.',
+            'Your session needs to be refreshed. Please sign in again to continue.',
         statusCode: 401,
       );
     }
@@ -511,16 +510,25 @@ class ApiClient {
         statusCode: 403,
       );
     }
+    if (res.statusCode == 422) {
+      return ApiException(
+        message:
+            'Some entered values look invalid. Please double-check your inputs and try again.',
+        statusCode: 422,
+        code: 'validation_error',
+      );
+    }
     if (_isColdStartStatus(res.statusCode)) {
       return ApiException(
         message:
-            'SpendWise cloud server is starting up. Please retry in a few seconds.',
+            'Our server is starting up. Please wait a moment and try again.',
         statusCode: res.statusCode,
         code: 'cold_start',
       );
     }
     return ApiException(
-      message: 'Server returned error (${res.statusCode}).',
+      message:
+          'Something went wrong while completing your request. Please try again.',
       statusCode: res.statusCode,
     );
   }

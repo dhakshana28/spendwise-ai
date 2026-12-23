@@ -21,7 +21,8 @@ class NotificationService {
 
   static final NotificationService instance = NotificationService._();
 
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
   static const String _channelId = 'spendwise_financial_alerts';
@@ -52,8 +53,10 @@ class NotificationService {
       const settings = InitializationSettings(android: androidInit);
       await _plugin.initialize(settings: settings);
 
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       await androidPlugin?.requestNotificationsPermission();
       _initialized = true;
     } catch (_) {
@@ -104,7 +107,9 @@ class NotificationService {
 
     if (fired > 0) {
       final list = sent.toList();
-      final trimmed = list.length > 200 ? list.sublist(list.length - 200) : list;
+      final trimmed = list.length > 200
+          ? list.sublist(list.length - 200)
+          : list;
       await sp.setStringList(_sentKey(uid), trimmed);
     }
     return fired;
@@ -156,18 +161,33 @@ class NotificationService {
         final rawId = 'emi_${uid}_${l['id'] ?? l['name']}';
         final notifId = (rawId.hashCode & 0x3fffffff) + 100000;
         final dueDay = ((l['due_day'] as num?)?.toInt() ?? 5).clamp(1, 28);
-        var nextDate = tz.TZDateTime(tz.local, now.year, now.month, dueDay, 9, 0);
+        var nextDate = tz.TZDateTime(
+          tz.local,
+          now.year,
+          now.month,
+          dueDay,
+          9,
+          0,
+        );
         // Remind 2 days prior if possible, otherwise next monthly cycle.
         var remindDate = nextDate.subtract(const Duration(days: 2));
         if (!remindDate.isAfter(now)) {
-          nextDate = tz.TZDateTime(tz.local, now.year, now.month + 1, dueDay, 9, 0);
+          nextDate = tz.TZDateTime(
+            tz.local,
+            now.year,
+            now.month + 1,
+            dueDay,
+            9,
+            0,
+          );
           remindDate = nextDate.subtract(const Duration(days: 2));
         }
         try {
           await _plugin.zonedSchedule(
             id: notifId,
             title: 'Upcoming EMI: ${l['name'] ?? 'Loan'}',
-            body: 'Scheduled EMI ₹${emi.toStringAsFixed(0)} due on day $dueDay. Ensure sufficient bank balance.',
+            body:
+                'Scheduled EMI ₹${emi.toStringAsFixed(0)} due on day $dueDay. Ensure sufficient bank balance.',
             scheduledDate: remindDate,
             notificationDetails: details,
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -184,17 +204,35 @@ class NotificationService {
       final seenDescriptions = <String>{};
       for (final t in recurringTransactions) {
         if (t['is_recurring'] != true) continue;
-        final desc = (t['description'] ?? 'Recurring Payment').toString().trim();
+        final desc = (t['description'] ?? 'Recurring Payment')
+            .toString()
+            .trim();
         final dedup = desc.toLowerCase();
         if (seenDescriptions.contains(dedup)) continue;
         seenDescriptions.add(dedup);
 
         final amt = (t['amount'] as num?)?.toDouble() ?? 0.0;
-        final txDate = DateTime.tryParse(t['transaction_date']?.toString() ?? '');
+        final txDate = DateTime.tryParse(
+          t['transaction_date']?.toString() ?? '',
+        );
         final day = (txDate?.day ?? 1).clamp(1, 28);
-        var remindDate = tz.TZDateTime(tz.local, now.year, now.month, day, 10, 0);
+        var remindDate = tz.TZDateTime(
+          tz.local,
+          now.year,
+          now.month,
+          day,
+          10,
+          0,
+        );
         if (!remindDate.isAfter(now)) {
-          remindDate = tz.TZDateTime(tz.local, now.year, now.month + 1, day, 10, 0);
+          remindDate = tz.TZDateTime(
+            tz.local,
+            now.year,
+            now.month + 1,
+            day,
+            10,
+            0,
+          );
         }
         final rawId = 'rec_${uid}_${t['id'] ?? dedup}';
         final notifId = (rawId.hashCode & 0x3fffffff) + 200000;
@@ -202,7 +240,8 @@ class NotificationService {
           await _plugin.zonedSchedule(
             id: notifId,
             title: 'Recurring Payment Reminder: $desc',
-            body: 'Expected monthly debit of ₹${amt.toStringAsFixed(0)} around day $day.',
+            body:
+                'Expected monthly debit of ₹${amt.toStringAsFixed(0)} around day $day.',
             scheduledDate: remindDate,
             notificationDetails: details,
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -218,7 +257,9 @@ class NotificationService {
     // 3. Financial goal deadline reminders (30 days before target date at 09:30 IST, if in future)
     if (_isTypeEnabled('goal_reminder', prefs)) {
       for (final g in goals) {
-        final targetDate = DateTime.tryParse(g['target_date']?.toString() ?? '');
+        final targetDate = DateTime.tryParse(
+          g['target_date']?.toString() ?? '',
+        );
         if (targetDate == null) continue;
         var remindDate = tz.TZDateTime(
           tz.local,
@@ -230,18 +271,34 @@ class NotificationService {
         ).subtract(const Duration(days: 30));
         if (!remindDate.isAfter(now)) {
           // If less than 30 days left and target is still ahead, schedule a check-in tomorrow morning.
-          final actualTarget = tz.TZDateTime(tz.local, targetDate.year, targetDate.month, targetDate.day, 9, 30);
+          final actualTarget = tz.TZDateTime(
+            tz.local,
+            targetDate.year,
+            targetDate.month,
+            targetDate.day,
+            9,
+            30,
+          );
           if (!actualTarget.isAfter(now)) continue;
-          remindDate = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1, 9, 30);
+          remindDate = tz.TZDateTime(
+            tz.local,
+            now.year,
+            now.month,
+            now.day + 1,
+            9,
+            30,
+          );
         }
         final rawId = 'goal_${uid}_${g['id'] ?? g['name']}';
         final notifId = (rawId.hashCode & 0x3fffffff) + 300000;
-        final pct = ((g['completion_percent'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0);
+        final pct = ((g['completion_percent'] as num?)?.toDouble() ?? 0.0)
+            .toStringAsFixed(0);
         try {
           await _plugin.zonedSchedule(
             id: notifId,
             title: 'Goal Milestone: ${g['name'] ?? 'Financial Goal'}',
-            body: 'Currently $pct% complete. Target date: ${g['target_date']}. Review your monthly contribution.',
+            body:
+                'Currently $pct% complete. Target date: ${g['target_date']}. Review your monthly contribution.',
             scheduledDate: remindDate,
             notificationDetails: details,
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,

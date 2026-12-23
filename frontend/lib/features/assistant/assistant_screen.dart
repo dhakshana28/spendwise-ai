@@ -18,10 +18,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   bool _sending = false;
 
   static const _prompts = [
-    'Can I afford a ₹10 lakh car?',
-    'How long will my emergency savings last?',
-    'How much down payment can I allocate safely?',
-    'Should I compare loan prepayment with SIP investment?',
+    'Can I afford a car?',
+    'How much should I save every month?',
+    'What is the difference between FD and SIP?',
+    'How does SWP work?',
+    'Should I compare loan prepayment and investing?',
+    'How much emergency money should I keep?',
+    'Explain my financial plan.',
+    'Why is my financial health score low?',
   ];
 
   @override
@@ -243,15 +247,59 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                m['text'].toString(),
-                                style: TextStyle(
-                                  color: isUser
-                                      ? Colors.white
-                                      : scheme.onSurface,
-                                  height: 1.45,
+                              if (!isUser &&
+                                  m['text'].toString().length > 360) ...[
+                                Text(
+                                  m['text']
+                                      .toString()
+                                      .split('\n\n')
+                                      .first
+                                      .trim(),
+                                  style: TextStyle(
+                                    color: scheme.onSurface,
+                                    height: 1.45,
+                                  ),
                                 ),
-                              ),
+                                Theme(
+                                  data: Theme.of(
+                                    context,
+                                  ).copyWith(dividerColor: Colors.transparent),
+                                  child: ExpansionTile(
+                                    tilePadding: EdgeInsets.zero,
+                                    dense: true,
+                                    title: Text(
+                                      'See full explanation',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.primary,
+                                      ),
+                                    ),
+                                    children: [
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          m['text'].toString(),
+                                          style: TextStyle(
+                                            color: scheme.onSurface,
+                                            fontSize: 13,
+                                            height: 1.45,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ] else
+                                Text(
+                                  m['text'].toString(),
+                                  style: TextStyle(
+                                    color: isUser
+                                        ? Colors.white
+                                        : scheme.onSurface,
+                                    height: 1.45,
+                                  ),
+                                ),
                               if (modeLabel != null) ...[
                                 const SizedBox(height: 8),
                                 Container(

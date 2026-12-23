@@ -34,14 +34,73 @@ class ThemeController extends ChangeNotifier {
     _mode = mode;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      AppConstants.keyThemeMode,
-      switch (mode) {
-        ThemeMode.light => 'light',
-        ThemeMode.dark => 'dark',
-        ThemeMode.system => 'system',
-      },
-    );
+    await prefs.setString(AppConstants.keyThemeMode, switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    });
+  }
+}
+
+/// Persisted user experience preferences (Beginner vs Advanced Mode, Language EN/TA).
+/// Switching modes never resets form state or changes financial calculations.
+class ExperienceController extends ChangeNotifier {
+  ExperienceController({bool? initialAdvanced, String? initialLanguage})
+    : _isAdvancedMode = initialAdvanced ?? false,
+      _languageCode = initialLanguage ?? 'en' {
+    if (initialAdvanced == null || initialLanguage == null) {
+      _load();
+    }
+  }
+
+  static const String keyAdvancedMode = 'sw_advanced_mode';
+  static const String keyLanguageCode = 'sw_language_code';
+
+  bool _isAdvancedMode;
+  String _languageCode;
+  bool _disposed = false;
+
+  bool get isAdvancedMode => _isAdvancedMode;
+  String get languageCode => _languageCode;
+  bool get isTamil => _languageCode == 'ta';
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final adv = prefs.getBool(keyAdvancedMode);
+    final lang = prefs.getString(keyLanguageCode);
+    var changed = false;
+    if (adv != null && adv != _isAdvancedMode) {
+      _isAdvancedMode = adv;
+      changed = true;
+    }
+    if ((lang == 'en' || lang == 'ta') && lang != _languageCode) {
+      _languageCode = lang!;
+      changed = true;
+    }
+    if (changed && !_disposed) notifyListeners();
+  }
+
+  Future<void> setAdvancedMode(bool value) async {
+    if (_isAdvancedMode == value) return;
+    _isAdvancedMode = value;
+    if (!_disposed) notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(keyAdvancedMode, value);
+  }
+
+  Future<void> setLanguage(String code) async {
+    final normalized = code == 'ta' ? 'ta' : 'en';
+    if (_languageCode == normalized) return;
+    _languageCode = normalized;
+    if (!_disposed) notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(keyLanguageCode, normalized);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
 
@@ -58,8 +117,8 @@ class AuthController extends ChangeNotifier {
     required this.api,
     FirebaseAuth? firebaseAuth,
     FirebaseFirestore? firestore,
-  })  : _auth = firebaseAuth ?? FirebaseAuth.instance,
-        _firestore = firestore ?? FirebaseFirestore.instance {
+  }) : _auth = firebaseAuth ?? FirebaseAuth.instance,
+       _firestore = firestore ?? FirebaseFirestore.instance {
     api.setTokenProvider(getFreshIdToken);
     _init();
   }
@@ -86,7 +145,8 @@ class AuthController extends ChangeNotifier {
 
   int refreshTick = 0;
 
-  static String _pendingProfileKey(String uid) => 'sw_pending_profile_name_$uid';
+  static String _pendingProfileKey(String uid) =>
+      'sw_pending_profile_name_$uid';
 
   void _safeNotify() {
     if (!_disposed) {
@@ -124,7 +184,8 @@ class AuthController extends ChangeNotifier {
       await storage.delete(key: AppConstants.keyAuthToken);
     }
     final cachedUrl = await storage.read(key: AppConstants.keyApiBaseUrl);
-    if (cachedUrl != null && AppConstants.isDeprecatedOrInvalidProdUrl(cachedUrl)) {
+    if (cachedUrl != null &&
+        AppConstants.isDeprecatedOrInvalidProdUrl(cachedUrl)) {
       await storage.delete(key: AppConstants.keyApiBaseUrl);
     }
 
@@ -142,10 +203,12 @@ class AuthController extends ChangeNotifier {
         userId = user.uid;
         email = user.email;
         displayName = user.displayName;
-        emailVerified = true; // Allow immediate app usage; user can verify email in profile
+        emailVerified =
+            true; // Allow immediate app usage; user can verify email in profile
         await Future.wait([
           storage.write(key: AppConstants.keyUserId, value: user.uid),
-          if (user.email != null) storage.write(key: AppConstants.keyUserEmail, value: user.email),
+          if (user.email != null)
+            storage.write(key: AppConstants.keyUserEmail, value: user.email),
           getFreshIdToken(forceRefresh: false),
         ]);
         // Resume any pending idempotent backend profile sync left from a cold start / offline registration.
@@ -187,7 +250,10 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<void> _resumePendingProfileIfAny(String uid, String? fallbackName) async {
+  Future<void> _resumePendingProfileIfAny(
+    String uid,
+    String? fallbackName,
+  ) async {
     try {
       final sp = await SharedPreferences.getInstance();
       final pendingName = sp.getString(_pendingProfileKey(uid));
@@ -195,16 +261,27 @@ class AuthController extends ChangeNotifier {
       pendingProfileSync = true;
       profileSyncError = null;
       _safeNotify();
-      await _syncBackendProfile(uid: uid, fullName: pendingName.isNotEmpty ? pendingName : (fallbackName ?? ''));
+      await _syncBackendProfile(
+        uid: uid,
+        fullName: pendingName.isNotEmpty ? pendingName : (fallbackName ?? ''),
+      );
     } catch (_) {}
   }
 
-  Future<void> _syncBackendProfile({required String uid, required String fullName}) async {
+  Future<void> _syncBackendProfile({
+    required String uid,
+    required String fullName,
+  }) async {
     try {
-      await api.put('/profile', data: {
-        'full_name': fullName.trim().isNotEmpty ? fullName.trim() : 'SpendWise User',
-        'employment_type': 'salaried',
-      });
+      await api.put(
+        '/profile',
+        data: {
+          'full_name': fullName.trim().isNotEmpty
+              ? fullName.trim()
+              : 'SpendWise User',
+          'employment_type': 'salaried',
+        },
+      );
       final sp = await SharedPreferences.getInstance();
       await sp.remove(_pendingProfileKey(uid));
       if (userId == uid) {
@@ -236,16 +313,19 @@ class AuthController extends ChangeNotifier {
     return switch (e.code) {
       'operation-not-allowed' =>
         'Email/Password sign-in is not yet enabled in Firebase Console (spendwise-ai-fin2026 → Authentication → Sign-in method → Email/Password).',
-      'email-already-in-use' => 'An account with this email already exists. Please sign in instead.',
+      'email-already-in-use' =>
+        'An account with this email already exists. Please sign in instead.',
       'invalid-credential' ||
       'wrong-password' ||
-      'user-not-found' =>
-        'Incorrect email address or password.',
+      'user-not-found' => 'Incorrect email address or password.',
       'invalid-email' => 'Enter a valid email address.',
-      'weak-password' => 'Password is too weak. Use at least 8 characters with uppercase, lowercase, and numbers.',
+      'weak-password' =>
+        'Password is too weak. Use at least 8 characters with uppercase, lowercase, and numbers.',
       'user-disabled' => 'This account has been disabled.',
-      'too-many-requests' => 'Too many failed attempts. Please wait a few minutes and try again.',
-      'network-request-failed' => 'Network error. Check your mobile data or Wi-Fi connection and retry.',
+      'too-many-requests' =>
+        'Too many failed attempts. Please wait a few minutes and try again.',
+      'network-request-failed' =>
+        'Network error. Check your mobile data or Wi-Fi connection and retry.',
       _ => e.message ?? 'Authentication failed (${e.code}).',
     };
   }
@@ -286,7 +366,10 @@ class AuthController extends ChangeNotifier {
       );
       final user = cred.user;
       if (user == null) {
-        throw ApiException(message: 'Registration completed without a user session. Please sign in.');
+        throw ApiException(
+          message:
+              'Registration completed without a user session. Please sign in.',
+        );
       }
 
       // Parallelize independent Firebase essentials (reuses freshly minted token, no extra forceRefresh round trip).
@@ -295,7 +378,8 @@ class AuthController extends ChangeNotifier {
         user.updateDisplayName(cleanName),
         _ensureUserDocument(user, fullName: cleanName),
         storage.write(key: AppConstants.keyUserId, value: user.uid),
-        if (user.email != null) storage.write(key: AppConstants.keyUserEmail, value: user.email),
+        if (user.email != null)
+          storage.write(key: AppConstants.keyUserEmail, value: user.email),
         getFreshIdToken(forceRefresh: false),
         sp.setString(_pendingProfileKey(user.uid), cleanName),
       ]);
@@ -353,13 +437,16 @@ class AuthController extends ChangeNotifier {
       );
       final user = cred.user;
       if (user == null) {
-        throw ApiException(message: 'Sign-in succeeded without a user session.');
+        throw ApiException(
+          message: 'Sign-in succeeded without a user session.',
+        );
       }
 
       // Parallelize local session persistence & token caching (ApiClient auto-refreshes if ever 401).
       await Future.wait([
         storage.write(key: AppConstants.keyUserId, value: user.uid),
-        if (user.email != null) storage.write(key: AppConstants.keyUserEmail, value: user.email),
+        if (user.email != null)
+          storage.write(key: AppConstants.keyUserEmail, value: user.email),
         getFreshIdToken(forceRefresh: false),
       ]);
 

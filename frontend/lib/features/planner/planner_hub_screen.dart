@@ -4,9 +4,11 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/validators/validators.dart';
+import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
+import 'financial_glossary_screen.dart';
 import 'smart_purchase_planner_screen.dart';
 
 class PlannerHubScreen extends StatelessWidget {
@@ -14,7 +16,11 @@ class PlannerHubScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final exp = context.watch<ExperienceController>();
+    final lang = exp.languageCode;
+    final isAdv = exp.isAdvancedMode;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+
     Widget tile(
       IconData icon,
       String title,
@@ -52,11 +58,40 @@ class PlannerHubScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Financial Planner')),
+      appBar: AppBar(title: Text(AppStrings.t(lang, 'plannerTitle'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const SectionHeader(title: 'Core Decision Engine'),
+          // Beginner vs Advanced Experience Switcher
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  icon: const Icon(Icons.emoji_objects_outlined, size: 17),
+                  label: Text(AppStrings.t(lang, 'beginnerMode')),
+                ),
+                ButtonSegment(
+                  value: true,
+                  icon: const Icon(Icons.tune_rounded, size: 17),
+                  label: Text(AppStrings.t(lang, 'advancedMode')),
+                ),
+              ],
+              selected: {isAdv},
+              onSelectionChanged: (s) => exp.setAdvancedMode(s.first),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isAdv
+                ? 'Showing full loan structures, tax rules, APR, break-even return & custom priority weights.'
+                : 'Simple, guided language with helpful examples. Switch to Advanced Mode anytime without losing inputs.',
+            style: TextStyle(fontSize: 12, color: muted),
+          ),
+          const SizedBox(height: 14),
+
+          const SectionHeader(title: 'What would you like to do?'),
           const SizedBox(height: 6),
           Card(
             margin: const EdgeInsets.only(bottom: 10),
@@ -90,9 +125,9 @@ class PlannerHubScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Smart Purchase & Wealth Planner',
-                            style: TextStyle(
+                          Text(
+                            AppStrings.t(lang, 'planPurchase'),
+                            style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w800,
                               fontSize: 15.5,
@@ -100,9 +135,11 @@ class PlannerHubScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '7-step wizard comparing Strategies A–L, 11 loan types, Indian tax rules, break-even return, Pareto frontier & stress tests.',
+                            isAdv
+                                ? '7-step Smart Purchase & Wealth Planner comparing Strategies A–L, 11 loan types, tax rules, break-even & Pareto frontier.'
+                                : 'Smart Purchase & Wealth Planner — simple step-by-step guide to compare paying cash, taking a loan, or saving more.',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.85),
+                              color: Colors.white.withValues(alpha: 0.88),
                               fontSize: 12.5,
                               height: 1.3,
                             ),
@@ -120,58 +157,87 @@ class PlannerHubScreen extends StatelessWidget {
             ),
           ),
           tile(
-            Icons.tune_rounded,
-            'Quick Strategy Optimiser (A–F)',
-            'Fast comparison of Down Payment, Loan+FD, Loan+SIP, Loan+SWP & Prepayment',
-            AppColors.accent,
-            const OptimisationScreen(),
-          ),
-          const SectionHeader(title: 'Calculators & Planning'),
-          const SizedBox(height: 6),
-          tile(
             Icons.calculate_rounded,
-            'Loan Planning',
-            'EMI, amortisation schedule, prepayment savings & affordability analysis',
+            AppStrings.t(lang, 'checkAffordability'),
+            isAdv
+                ? 'EMI, amortisation schedule, prepayment savings & affordability analysis'
+                : 'See safe monthly loan payment (EMI) ranges using your income and expenses',
             AppColors.info,
             const LoanPlannerScreen(),
           ),
           tile(
             Icons.trending_up_rounded,
-            'Investment Planning',
-            'FD, RD, SIP, SWP (with depletion) & Lump Sum multi-scenario calculators',
+            AppStrings.t(lang, 'growSavings'),
+            isAdv
+                ? 'FD, RD, SIP, SWP (with depletion) & Lump Sum multi-scenario calculators'
+                : 'Compare safe bank deposits (FD/RD) and regular investments (SIP/SWP)',
             AppColors.accent,
             const InvestmentCalculatorsScreen(),
           ),
           tile(
+            Icons.savings_outlined,
+            AppStrings.t(lang, 'reduceLoan'),
+            'See how paying a little extra early lowers total interest and repayment period',
+            AppColors.primaryLight,
+            const LoanPlannerScreen(),
+          ),
+          tile(
             Icons.flag_rounded,
-            'Financial Goals',
-            'Inflation-adjusted goals & protected emergency fund planner',
+            AppStrings.t(lang, 'planGoal'),
+            'Set a target amount and date to find out how much to save each month',
             AppColors.income,
             const GoalsScreen(),
           ),
           const SizedBox(height: 6),
-          const SectionHeader(title: 'Risk, Health & Forecasts'),
+          const SectionHeader(title: 'Safety, Health & Learning'),
           const SizedBox(height: 6),
           tile(
-            Icons.thunderstorm_outlined,
-            'Financial Stress Testing',
-            'Simulate job loss, salary cuts, medical shocks, rate hikes & market drops',
-            AppColors.warning,
-            const StressTestingScreen(),
-          ),
-          tile(
             Icons.favorite_outline_rounded,
-            'Financial Health',
-            'Explainable 0–100 financial health score & improvement factors',
+            AppStrings.t(lang, 'understandHealth'),
+            'Simple 0–100 financial health check with clear ways to improve',
             AppColors.primaryLight,
             const FinancialHealthScreen(),
           ),
           tile(
+            Icons.health_and_safety_outlined,
+            AppStrings.t(lang, 'prepareEmergencies'),
+            'Plan protected safety money for unexpected bills or job breaks',
+            AppColors.income,
+            const GoalsScreen(),
+          ),
+          tile(
+            Icons.thunderstorm_outlined,
+            isAdv
+                ? 'Financial Stress Testing'
+                : 'Check what happens during tough times',
+            'Simulate salary cuts, job loss, medical bills, rate hikes & market drops',
+            AppColors.warning,
+            const StressTestingScreen(),
+          ),
+          tile(
             Icons.auto_graph_rounded,
-            'Expense Prediction',
-            'Chronological Moving Average, Ridge Linear & Random Forest forecasts',
+            AppStrings.t(lang, 'predictExpenses'),
+            isAdv
+                ? 'Chronological Moving Average, Ridge Linear & Random Forest forecasts'
+                : 'Estimate upcoming monthly spending from your past records',
             AppColors.info,
             const ExpenseForecastScreen(),
+          ),
+          tile(
+            Icons.tune_rounded,
+            isAdv
+                ? 'Quick Strategy Optimiser (A–F)'
+                : 'Quickly compare loan vs saving plans',
+            'Fast comparison of higher down payment, FD, SIP, SWP & loan prepayment',
+            AppColors.accent,
+            const OptimisationScreen(),
+          ),
+          tile(
+            Icons.menu_book_outlined,
+            AppStrings.t(lang, 'learnConcepts'),
+            'Offline glossary explaining EMI, FD, RD, SIP, SWP, APR, taxes & risk in plain English',
+            AppColors.primary,
+            const FinancialGlossaryScreen(),
           ),
         ],
       ),

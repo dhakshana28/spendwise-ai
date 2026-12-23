@@ -26,7 +26,9 @@ class AppFormatters {
     final v = (value ?? 0).toDouble();
     final abs = v.abs();
     final sign = v < 0 ? '-' : '';
-    if (abs >= 10000000) return '$sign₹${(abs / 10000000).toStringAsFixed(2)}Cr';
+    if (abs >= 10000000) {
+      return '$sign₹${(abs / 10000000).toStringAsFixed(2)}Cr';
+    }
     if (abs >= 100000) return '$sign₹${(abs / 100000).toStringAsFixed(2)}L';
     if (abs >= 1000) return '$sign₹${(abs / 1000).toStringAsFixed(1)}k';
     return inr(v, decimals: false);
