@@ -7,7 +7,21 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.ai_assistant.assistant import generate_assistant_reply
+from app.config.india_financial_rules import get_rules_metadata
 from app.config.settings import Settings, get_settings
+from app.financial_engine.india_planning import (
+    analyze_credit_card_payoff,
+    analyze_dicgc_exposure,
+    calculate_bond,
+    calculate_child_goal_plan,
+    calculate_fd_ladder,
+    calculate_govt_scheme,
+    calculate_retirement_plan,
+    calculate_step_up_sip,
+    calculate_stp,
+    compare_flat_vs_reducing,
+    simulate_auto_sweep,
+)
 from app.financial_engine.investments import (
     calculate_emergency_fund,
     calculate_fd,
@@ -28,9 +42,17 @@ from app.repositories.store import BaseStore, get_store
 from app.schemas.common import MessageResponse
 from app.schemas.planning import (
     AssistantMessageRequest,
+    AutoSweepRequest,
+    BondRequest,
+    ChildGoalPlanRequest,
+    CreditCardPayoffRequest,
+    DicgcRequest,
+    FDLadderRequest,
     FDRequest,
+    FlatVsReducingRequest,
     GoalCreate,
     GoalUpdate,
+    GovtSchemeRequest,
     LoanAffordabilityRequest,
     LoanCalculateRequest,
     LoanPrepaymentRequest,
@@ -38,7 +60,10 @@ from app.schemas.planning import (
     LumpSumRequest,
     OptimisationRequest,
     RDRequest,
+    RetirementPlanRequest,
     SIPRequest,
+    StepUpSIPRequest,
+    STPRequest,
     StressTestRequest,
     SWPRequest,
 )
@@ -537,3 +562,139 @@ async def delete_conversation(
     if not store.delete_doc(user.uid, "ai_conversations", conversation_id):
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return MessageResponse(message="Conversation deleted.")
+
+
+# --- Integrated Indian Financial Planning Extensions ---
+@router.get("/india-rules/metadata", tags=["System"])
+async def india_rules_metadata():
+    return get_rules_metadata()
+
+
+@router.post("/investments/step-up-sip", tags=["Investments"])
+async def step_up_sip_calculator(
+    payload: StepUpSIPRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_step_up_sip(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/investments/stp", tags=["Investments"])
+async def stp_calculator(
+    payload: STPRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_stp(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/investments/fd-ladder", tags=["Investments"])
+async def fd_ladder_calculator(
+    payload: FDLadderRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_fd_ladder(
+            total_amount=payload.total_amount,
+            rungs=[r.model_dump() for r in payload.rungs],
+            compounding=payload.compounding,
+            tax_slab_percent=payload.tax_slab_percent,
+            reinvest_rate_pct=payload.reinvest_rate_pct,
+            horizon_months=payload.horizon_months,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/investments/bond", tags=["Investments"])
+async def bond_calculator(
+    payload: BondRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_bond(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/investments/govt-scheme", tags=["Investments"])
+async def govt_scheme_calculator(
+    payload: GovtSchemeRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_govt_scheme(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/accounts/dicgc-exposure", tags=["Accounts"])
+async def dicgc_exposure(
+    payload: DicgcRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    accounts = store.list_docs(user.uid, "financial_accounts")
+    assets = store.list_docs(user.uid, "assets")
+    return analyze_dicgc_exposure(
+        accounts=accounts,
+        assets=assets,
+        accrued_interest_by_bank=payload.accrued_interest_by_bank,
+        limit_override=payload.limit_override,
+    )
+
+
+@router.post("/accounts/auto-sweep", tags=["Accounts"])
+async def auto_sweep_simulation(
+    payload: AutoSweepRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return simulate_auto_sweep(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/loans/compare-flat-reducing", tags=["Loans"])
+async def flat_vs_reducing(
+    payload: FlatVsReducingRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    return compare_flat_vs_reducing(**payload.model_dump())
+
+
+@router.post("/liabilities/credit-card-payoff", tags=["Loans"])
+async def credit_card_payoff(
+    payload: CreditCardPayoffRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return analyze_credit_card_payoff(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/goals/retirement", tags=["Goals"])
+async def retirement_planner(
+    payload: RetirementPlanRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_retirement_plan(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/goals/child-plan", tags=["Goals"])
+async def child_goal_planner(
+    payload: ChildGoalPlanRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return calculate_child_goal_plan(**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

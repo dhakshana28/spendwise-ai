@@ -243,3 +243,134 @@ class AssistantMessageRequest(APIModel):
         if not cleaned:
             raise ValueError("Please enter a message before sending.")
         return cleaned
+
+
+class StepUpSIPRequest(APIModel):
+    monthly_investment: float = Field(gt=0, le=100_000_000)
+    expected_annual_return: float = Field(ge=-50, le=60)
+    tenure_months: int = Field(ge=1, le=600)
+    annual_step_up_percent: float = Field(default=0, ge=0, le=50)
+    annual_step_up_amount: float = Field(default=0, ge=0, le=10_000_000)
+    inflation_rate: float = Field(default=0, ge=0, le=30)
+    monthly_surplus: float | None = Field(default=None, ge=0, le=1_000_000_000)
+
+    @model_validator(mode="after")
+    def validate_single_step_mode(self):
+        if self.annual_step_up_percent > 0 and self.annual_step_up_amount > 0:
+            raise ValueError("Choose either annual % step-up OR fixed ₹ step-up, not both.")
+        return self
+
+
+class STPRequest(APIModel):
+    source_initial_corpus: float = Field(gt=0, le=100_000_000_000)
+    transfer_amount: float = Field(gt=0, le=100_000_000)
+    source_annual_return: float = Field(ge=-50, le=40)
+    destination_annual_return: float = Field(ge=-50, le=60)
+    tenure_months: int = Field(ge=1, le=600)
+    frequency: Literal["monthly", "quarterly"] = "monthly"
+    exit_load_percent: float = Field(default=0, ge=0, le=10)
+    estimated_tax_rate_on_gain_pct: float = Field(default=0, ge=0, le=50)
+
+
+class FDLadderRung(APIModel):
+    amount: float = Field(gt=0, le=100_000_000_000)
+    annual_interest_rate: float = Field(ge=0, le=40)
+    tenure_months: int = Field(ge=1, le=600)
+
+
+class FDLadderRequest(APIModel):
+    total_amount: float = Field(gt=0, le=100_000_000_000)
+    rungs: list[FDLadderRung] = Field(min_length=1, max_length=12)
+    compounding: CompoundingFreq = "quarterly"
+    tax_slab_percent: float = Field(default=0, ge=0, le=50)
+    reinvest_rate_pct: float | None = Field(default=None, ge=0, le=40)
+    horizon_months: int | None = Field(default=None, ge=1, le=600)
+
+
+class BondRequest(APIModel):
+    face_value: float = Field(gt=0, le=100_000_000_000)
+    purchase_price: float = Field(gt=0, le=100_000_000_000)
+    coupon_rate_pct: float = Field(ge=0, le=40)
+    years_to_maturity: float = Field(gt=0, le=50)
+    payout_frequency: Literal["yearly", "half_yearly", "quarterly"] = "yearly"
+    tax_slab_percent: float = Field(default=0, ge=0, le=50)
+    credit_rating: str = Field(default="AAA", max_length=20)
+
+
+class GovtSchemeRequest(APIModel):
+    scheme_code: Literal["ppf", "po_rd", "po_td_1y", "po_td_5y", "kvp", "nsc", "ssy", "scss", "pomis"]
+    amount: float = Field(gt=0, le=100_000_000_000)
+    tenure_months: int | None = Field(default=None, ge=1, le=600)
+    annual_interest_rate_override: float | None = Field(default=None, ge=0, le=25)
+    holder_age: int | None = Field(default=None, ge=1, le=120)
+    girl_child_age: int | None = Field(default=None, ge=0, le=25)
+    tax_slab_percent: float = Field(default=0, ge=0, le=50)
+
+
+class DicgcRequest(APIModel):
+    accrued_interest_by_bank: dict[str, float] = Field(default_factory=dict)
+    limit_override: float | None = Field(default=None, gt=0, le=100_000_000)
+
+
+class AutoSweepRequest(APIModel):
+    savings_balance: float = Field(ge=0, le=100_000_000_000)
+    threshold_amount: float = Field(ge=0, le=100_000_000_000)
+    savings_rate_pct: float = Field(default=3.0, ge=0, le=15)
+    fd_rate_pct: float = Field(default=7.0, ge=0, le=25)
+    tenure_months: int = Field(default=12, ge=1, le=120)
+    reverse_sweep_amount: float = Field(default=0, ge=0, le=100_000_000_000)
+    premature_penalty_pct: float = Field(default=1.0, ge=0, le=10)
+    tax_slab_percent: float = Field(default=0, ge=0, le=50)
+
+
+class FlatVsReducingRequest(APIModel):
+    principal: float = Field(gt=0, le=100_000_000_000)
+    annual_rate_pct: float = Field(ge=0, le=60)
+    tenure_months: int = Field(ge=1, le=600)
+    processing_fee_percent: float = Field(default=0, ge=0, le=15)
+    processing_fee_flat: float = Field(default=0, ge=0, le=10_000_000)
+
+
+class CreditCardPayoffRequest(APIModel):
+    outstanding_balance: float = Field(gt=0, le=100_000_000)
+    monthly_interest_rate_pct: float = Field(default=3.5, ge=0, le=10)
+    minimum_due_percent: float = Field(default=5.0, gt=0, le=50)
+    minimum_due_floor: float = Field(default=200.0, ge=0, le=50_000)
+    fixed_monthly_payment: float = Field(default=0, ge=0, le=100_000_000)
+    extra_monthly_payment: float = Field(default=0, ge=0, le=100_000_000)
+
+
+class RetirementPlanRequest(APIModel):
+    current_age: int = Field(ge=18, le=90)
+    retirement_age: int = Field(ge=19, le=95)
+    life_expectancy: int = Field(ge=20, le=115)
+    current_monthly_expenses: float = Field(gt=0, le=100_000_000)
+    existing_savings: float = Field(default=0, ge=0, le=100_000_000_000)
+    expected_inflation_pct: float = Field(default=6.0, ge=0, le=20)
+    pre_retirement_return_pct: float = Field(default=10.0, ge=-30, le=40)
+    post_retirement_return_pct: float = Field(default=7.0, ge=-30, le=30)
+    monthly_pension_today: float = Field(default=0, ge=0, le=100_000_000)
+
+    @model_validator(mode="after")
+    def validate_ages(self):
+        if self.retirement_age <= self.current_age:
+            raise ValueError("Retirement age must be greater than current age.")
+        if self.life_expectancy <= self.retirement_age:
+            raise ValueError("Life expectancy must be greater than retirement age.")
+        return self
+
+
+class ChildGoalPlanRequest(APIModel):
+    child_current_age: int = Field(ge=0, le=25)
+    goal_target_age: int = Field(ge=1, le=40)
+    current_estimated_cost: float = Field(gt=0, le=100_000_000_000)
+    existing_savings: float = Field(default=0, ge=0, le=100_000_000_000)
+    expected_inflation_pct: float = Field(default=8.0, ge=0, le=25)
+    expected_return_pct: float = Field(default=10.0, ge=-30, le=40)
+    monthly_capacity: float | None = Field(default=None, ge=0, le=100_000_000)
+
+    @model_validator(mode="after")
+    def validate_child_ages(self):
+        if self.goal_target_age <= self.child_current_age:
+            raise ValueError("Goal target age must be greater than child's current age.")
+        return self

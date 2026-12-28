@@ -6,6 +6,7 @@ import '../../core/utils/user_data_cache.dart';
 import '../../core/validators/validators.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../planner/integrated_tools_sheets.dart';
 import '../transactions/transactions_screen.dart';
 
 class AccountsHubScreen extends StatefulWidget {
@@ -441,6 +442,23 @@ class _AccountsHubScreenState extends State<AccountsHubScreen>
                   icon: const Icon(Icons.swap_horiz_rounded, size: 18),
                   label: const Text('Transfer'),
                 ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(140, 44),
+                ),
+                onPressed: () =>
+                    showAutoSweepSheet(context, bankBalance: totalBank),
+                icon: const Icon(Icons.savings_outlined, size: 18),
+                label: const Text('Auto-Sweep'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(140, 44),
+                ),
+                onPressed: () => showDicgcExposureSheet(context),
+                icon: const Icon(Icons.verified_user_outlined, size: 18),
+                label: const Text('DICGC Cover'),
+              ),
             ],
           ),
           const SizedBox(height: 16),

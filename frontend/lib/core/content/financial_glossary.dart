@@ -350,6 +350,111 @@ class FinancialGlossary {
           'Diversification lowers single-asset shock risk, but cannot eliminate overall market loss risk.',
       whenUseful: 'Useful in almost every multi-year financial plan.',
     ),
+    GlossaryTerm(
+      key: 'step_up_sip',
+      title: 'Step-up SIP',
+      simpleLabel: 'Increasing your monthly SIP every year',
+      whatItMeans:
+          'A regular mutual fund SIP where you increase your monthly contribution every year by a fixed percentage (e.g. 10%) or fixed rupee amount (e.g. ₹1,000).',
+      howItWorks:
+          'As your salary grows, your monthly investment grows too — compounding larger amounts for longer.',
+      example:
+          'Illustrative example: Starting at ₹5,000/month and raising it 10% yearly reaches ₹5,500 in year 2, ₹6,050 in year 3, building significantly more than a flat ₹5,000 SIP.',
+      benefits: 'Aligns savings with income growth and helps beat inflation.',
+      risks:
+          'Market returns are not guaranteed; commit only to step-ups you can afford during slow income years.',
+      whenUseful:
+          'Ideal for salaried or growing-income investors planning long-term goals.',
+      source: 'AMFI: https://www.amfiindia.com/',
+    ),
+    GlossaryTerm(
+      key: 'stp',
+      title: 'STP (Systematic Transfer Plan)',
+      simpleLabel: 'Moving money gradually between funds',
+      whatItMeans:
+          'Automatically shifting a fixed sum at regular intervals from one mutual fund (usually lower-risk liquid/debt) to another (usually equity).',
+      howItWorks:
+          'Each transfer redeems units from the source fund and invests into the destination fund. Transfers are NOT fresh income.',
+      example:
+          'Illustrative example: Putting ₹6,00,000 in a liquid fund and transferring ₹50,000/month into an equity index fund over 12 months spreads market entry timing.',
+      benefits:
+          'Reduces the risk of investing a large lump sum on a single peak market day.',
+      risks:
+          'Each redemption from the source fund can trigger exit loads and capital gains tax; equity returns remain non-guaranteed.',
+      whenUseful:
+          'Useful when deploying a bonus, inheritance, or existing lump sum gradually.',
+      source: 'SEBI Investor Education: https://investor.sebi.gov.in/',
+    ),
+    GlossaryTerm(
+      key: 'bonds',
+      title: 'Bonds & Yield (YTM)',
+      simpleLabel: 'Lending money for fixed coupon interest',
+      whatItMeans:
+          'A bond is a debt instrument where you lend money to a government or company in return for periodic interest (coupon) and principal repayment at maturity.',
+      howItWorks:
+          'Yield to Maturity (YTM) measures your estimated annualized return based on purchase price, coupons, and remaining time to maturity.',
+      example:
+          'Illustrative example: A ₹1,000 face-value bond paying 8% coupon bought at ₹980 gives ₹80/year plus ₹20 at maturity.',
+      benefits:
+          'Offers predictable scheduled cash flows compared with equity shares.',
+      risks:
+          'Credit risk (high ratings like AAA are NOT guarantees), interest-rate risk (bond prices fall when rates rise), and liquidity risk.',
+      whenUseful:
+          'Useful for diversifying fixed-income allocations beyond bank deposits.',
+      source: 'SEBI Debt Market Education: https://investor.sebi.gov.in/',
+    ),
+    GlossaryTerm(
+      key: 'deposit_insurance',
+      title: 'DICGC Deposit Insurance',
+      simpleLabel: 'Up to ₹5 lakh safety cover per bank',
+      whatItMeans:
+          'Deposit Insurance and Credit Guarantee Corporation (DICGC) protects eligible bank deposits up to ₹5,00,000 per depositor per insured bank (principal + eligible accrued interest combined).',
+      howItWorks:
+          'All accounts you hold in the same bank in the same right and same capacity are added together across all branches to check the ₹5,00,000 ceiling (effective 4 Feb 2020).',
+      example:
+          'Illustrative example: Holding ₹3L in SBI Savings + ₹4L in an SBI FD totals ₹7L at SBI — ₹5L is within cover and ₹2L is above the limit.',
+      benefits:
+          'Helps you spread large deposits across multiple insured banks for stronger protection.',
+      risks:
+          'Cash in hand, mutual funds, stocks, corporate bonds, and PPF are NOT covered by DICGC.',
+      whenUseful:
+          'Important whenever total savings and FDs in any single bank approach or exceed ₹5,00,000.',
+      source: 'DICGC Official: https://www.dicgc.org.in/',
+    ),
+    GlossaryTerm(
+      key: 'credit_card_debt',
+      title: 'Credit Card Debt & Minimum Due',
+      simpleLabel: 'Why paying only the minimum gets expensive',
+      whatItMeans:
+          'Unpaid credit card balances typically charge very high monthly interest (often 3%–3.5%/month, over 40%+ annualized).',
+      howItWorks:
+          'Paying only the minimum due (around 5%) avoids late fees, but leaves most principal compounding high interest every month.',
+      example:
+          'Illustrative example: On ₹50,000 at 3.5%/month, paying only ₹2,500 minimum stretches repayment for years and costs tens of thousands in interest.',
+      benefits:
+          'Paying the full bill before the due date keeps credit card usage interest-free.',
+      risks:
+          'Prolonged minimum-due payments can trap you in fast-growing debt and hurt credit health.',
+      whenUseful:
+          'Always clear credit card debt before chasing uncertain investment returns.',
+    ),
+    GlossaryTerm(
+      key: 'retirement_corpus',
+      title: 'Retirement Corpus',
+      simpleLabel: 'Total savings needed to stop working comfortably',
+      whatItMeans:
+          'The lump sum required at retirement so that regular withdrawals (adjusted for rising prices) cover living expenses until life expectancy.',
+      howItWorks:
+          'First estimate future monthly expenses using inflation, subtract expected pension income, then calculate the corpus needed to fund the remaining retirement years.',
+      example:
+          'Illustrative example: ₹40,000/month today at 6% inflation becomes ~₹1,28,000/month in 20 years.',
+      benefits:
+          'Starting early reduces the monthly investment needed thanks to compounding.',
+      risks:
+          'Underestimating inflation, living longer than planned, or poor post-retirement returns can deplete savings early.',
+      whenUseful:
+          'Review yearly and adjust contributions as income and expenses change.',
+    ),
   ];
 
   static GlossaryTerm? byKey(String key) {

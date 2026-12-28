@@ -214,6 +214,37 @@ def compute_verified_facts(question: str, snapshot: dict[str, Any]) -> dict[str,
                 "affordability": aff,
             }
 
+    # Route guidance & live domain context hints (no fabricated values)
+    suggested_screen: str | None = None
+    if any(k in low for k in ("deposit insurance", "dicgc", "5 lakh cover", "insured bank")):
+        suggested_screen = "Accounts → Deposit Insurance (DICGC)"
+        facts["dicgc_rule_summary"] = (
+            "DICGC covers up to ₹5,00,000 per depositor per insured bank (principal + accrued interest "
+            "combined, same right & capacity, effective 4 Feb 2020). Cash in hand, mutual funds, stocks, "
+            "and corporate bonds are excluded."
+        )
+    elif any(k in low for k in ("auto-sweep", "auto sweep", "idle money", "sweep fd")):
+        suggested_screen = "Accounts → Idle Money & Auto-Sweep"
+    elif any(k in low for k in ("credit card", "minimum due", "card debt")):
+        suggested_screen = "Planner → Loan Planner → Credit Card Payoff"
+        facts["credit_card_note"] = (
+            "Paying only the minimum due (typically 5%) can trap balances under 36%–42%+ annualized "
+            "interest. Use the Credit Card Payoff tab inside Loan Planner for exact debt-free timelines."
+        )
+    elif any(k in low for k in ("retirement", "retire", "pension", "corpus for old age")):
+        suggested_screen = "Planner → Goals → Retirement Planner"
+    elif any(k in low for k in ("child", "education goal", "sukanya", "ssy", "college fund")):
+        suggested_screen = "Planner → Goals → Child Future Planner"
+    elif any(k in low for k in ("stp", "step-up", "step up", "ladder", "bond", "ppf", "nsc", "kvp", "scss", "pomis")):
+        suggested_screen = "Planner → Investment Calculators"
+    elif any(k in low for k in ("flat rate", "reducing balance", "compare loan")):
+        suggested_screen = "Planner → Loan Planner → Flat vs Reducing"
+    elif any(k in low for k in ("car", "home", "house", "buy", "purchase", "prepay")):
+        suggested_screen = "Planner → Smart Purchase & Wealth Planner"
+
+    if suggested_screen:
+        facts["suggested_screen"] = suggested_screen
+
     return facts
 
 

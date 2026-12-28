@@ -1,0 +1,220 @@
+"""Automated tests for integrated Indian personal-finance planning engines & APIs."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.ai_assistant.assistant import compute_verified_facts
+from app.config.settings import Settings, get_settings
+from app.financial_engine.india_planning import (
+    analyze_credit_card_payoff,
+    analyze_dicgc_exposure,
+    calculate_bond,
+    calculate_child_goal_plan,
+    calculate_fd_ladder,
+    calculate_govt_scheme,
+    calculate_retirement_plan,
+    calculate_step_up_sip,
+    calculate_stp,
+    compare_flat_vs_reducing,
+    simulate_auto_sweep,
+)
+from app.main import app
+from app.repositories.store import LocalSQLiteStore, override_store
+
+
+@pytest.fixture()
+def client(tmp_path):
+    settings = Settings(
+        app_env="test",
+        storage_backend="local",
+        local_db_path=str(tmp_path / "india_suite.sqlite3"),
+        allow_dev_auth=True,
+        gemini_api_key="",
+    )
+    store = LocalSQLiteStore(settings.local_db_path)
+    override_store(store)
+    app.dependency_overrides[get_settings] = lambda: settings
+    with TestClient(app) as tc:
+        yield tc
+    app.dependency_overrides.pop(get_settings, None)
+    override_store(None)
+    store.close()
+
+
+HDR = {"Authorization": "Bearer dev:u_india"}
+
+
+def test_step_up_sip_beats_flat_sip_and_rejects_dual_mode():
+    res_pct = calculate_step_up_sip(10000, 12.0, 120, annual_step_up_percent=10.0)
+    assert res_pct["step_up_total_invested"] > res_pct["normal_sip_total_invested"]
+    assert res_pct["step_up_projected_value"] > res_pct["normal_sip_projected_value"]
+    assert res_pct["extra_wealth_vs_normal_sip"] > 0
+
+    res_amt = calculate_step_up_sip(10000, 12.0, 120, annual_step_up_amount=1000.0)
+    assert res_amt["mode"] == "fixed_amount"
+    assert res_amt["final_monthly_sip"] == 19000.0
+
+    with pytest.raises(ValueError):
+        calculate_step_up_sip(10000, 12.0, 60, annual_step_up_percent=10.0, annual_step_up_amount=1000.0)
+
+
+def test_stp_caps_at_source_corpus_and_tracks_exit_load():
+    res = calculate_stp(
+        source_initial_corpus=100000,
+        transfer_amount=30000,
+        source_annual_return=6.0,
+        destination_annual_return=12.0,
+        tenure_months=6,
+        exit_load_percent=1.0,
+    )
+    assert res["source_exhausted_month"] is not None
+    assert res["ending_source_balance"] == 0.0
+    assert res["total_exit_loads"] > 0
+    assert "NOT fresh income" in res["income_note"]
+
+
+def test_fd_ladder_calendar_and_overallocation_guard():
+    res = calculate_fd_ladder(
+        total_amount=300000,
+        rungs=[
+            {"amount": 100000, "annual_interest_rate": 6.8, "tenure_months": 12},
+            {"amount": 100000, "annual_interest_rate": 7.1, "tenure_months": 24},
+            {"amount": 100000, "annual_interest_rate": 7.4, "tenure_months": 36},
+        ],
+        reinvest_rate_pct=6.5,
+        horizon_months=36,
+    )
+    assert len(res["maturity_calendar"]) == 3
+    assert res["total_ending_post_tax_value"] > 300000
+
+    with pytest.raises(ValueError):
+        calculate_fd_ladder(
+            total_amount=100000,
+            rungs=[{"amount": 150000, "annual_interest_rate": 7.0, "tenure_months": 12}],
+        )
+
+
+def test_bond_ytm_discount_exceeds_coupon_and_discloses_risks():
+    res = calculate_bond(
+        face_value=1000,
+        purchase_price=950,
+        coupon_rate_pct=8.0,
+        years_to_maturity=5,
+        payout_frequency="yearly",
+    )
+    assert res["yield_to_maturity_pct"] > res["coupon_rate_pct"]
+    assert res["capital_gain_or_loss_at_maturity"] == 50.0
+    assert len(res["risk_disclosures"]) == 3
+
+
+def test_govt_schemes_eligibility_and_override():
+    ppf = calculate_govt_scheme("ppf", 150000)
+    assert ppf["rate_used_pct"] == 7.1
+    assert ppf["gross_maturity_amount"] > ppf["total_invested"]
+
+    scss_warn = calculate_govt_scheme("scss", 500000, holder_age=45)
+    assert scss_warn["warnings"]
+
+    ssy_override = calculate_govt_scheme("ssy", 100000, annual_interest_rate_override=8.0, girl_child_age=12)
+    assert ssy_override["rate_is_override"] is True
+    assert ssy_override["warnings"]
+
+    with pytest.raises(ValueError):
+        calculate_govt_scheme("ppf", 100)  # Below ₹500 minimum
+
+
+def test_dicgc_aggregates_same_bank_and_excludes_cash_and_mf():
+    res = analyze_dicgc_exposure(
+        accounts=[
+            {"bank_name": "SBI", "account_type": "savings", "is_wallet": False, "current_balance": 350000},
+            {"bank_name": "sbi ", "account_type": "current", "is_wallet": False, "current_balance": 250000},
+            {"bank_name": "Cash Wallet", "account_type": "cash_wallet", "is_wallet": True, "current_balance": 40000},
+        ],
+        assets=[
+            {"name": "SBI FD", "bank_name": "SBI", "category": "fixed_deposit", "current_value": 100000},
+            {"name": "Index MF", "category": "mutual_fund", "current_value": 500000},
+        ],
+    )
+    # SBI total = 3.5L + 2.5L + 1L = 7L -> 5L insured, 2L excess!
+    assert res["total_eligible_deposits"] == 700000.0
+    assert res["total_insured_amount"] == 500000.0
+    assert res["total_uninsured_excess"] == 200000.0
+    assert res["excluded_non_deposit_assets_and_cash"] == 540000.0
+
+
+def test_auto_sweep_simulation_earns_more_without_moving_funds():
+    res = simulate_auto_sweep(
+        savings_balance=300000,
+        threshold_amount=50000,
+        savings_rate_pct=3.0,
+        fd_rate_pct=7.0,
+        tenure_months=12,
+        reverse_sweep_amount=0,
+    )
+    assert res["immediate_savings_retained"] == 50000.0
+    assert res["potential_sweep_amount"] == 250000.0
+    assert res["estimated_additional_gross_interest"] > 0
+
+
+def test_flat_vs_reducing_reveals_higher_true_apr():
+    res = compare_flat_vs_reducing(principal=500000, annual_rate_pct=10.0, tenure_months=36, processing_fee_percent=1.0)
+    assert res["flat_rate"]["effective_apr_pct"] > res["reducing_balance"]["effective_apr_pct"]
+    assert res["extra_cost_of_flat_rate"] > 0
+
+
+def test_credit_card_minimum_due_trap_vs_fixed_payment():
+    res = analyze_credit_card_payoff(
+        outstanding_balance=50000,
+        monthly_interest_rate_pct=3.5,
+        fixed_monthly_payment=6000,
+        extra_monthly_payment=1000,
+    )
+    assert res["fixed_payment_plan"]["paid_off"] is True
+    assert res["estimated_interest_saved"] is not None
+    assert res["estimated_interest_saved"] > 0
+
+
+def test_retirement_and_child_goal_planners():
+    ret = calculate_retirement_plan(
+        current_age=30,
+        retirement_age=60,
+        life_expectancy=85,
+        current_monthly_expenses=40000,
+        existing_savings=500000,
+    )
+    assert ret["required_retirement_corpus"] > 10_000_000
+    assert ret["required_monthly_investment"] > 0
+
+    child = calculate_child_goal_plan(
+        child_current_age=5,
+        goal_target_age=18,
+        current_estimated_cost=1500000,
+        existing_savings=200000,
+        monthly_capacity=10000,
+    )
+    assert child["inflation_adjusted_cost"] > 1500000
+    assert child["monthly_capacity_shortfall"] is not None
+
+
+def test_api_endpoints_and_ai_routing_hints(client: TestClient):
+    meta = client.get("/api/v1/india-rules/metadata")
+    assert meta.status_code == 200
+    assert meta.json()["dicgc"]["limit_per_bank_per_capacity"] == 500000.0
+
+    # Create 2 accounts at same bank + check live DICGC API
+    client.post("/api/v1/accounts", headers=HDR, json={"bank_name": "HDFC", "nickname": "Sal", "opening_balance": 400000})
+    client.post("/api/v1/accounts", headers=HDR, json={"bank_name": "HDFC", "nickname": "Sav", "opening_balance": 300000})
+    dicgc = client.post("/api/v1/accounts/dicgc-exposure", headers=HDR, json={})
+    assert dicgc.status_code == 200
+    assert dicgc.json()["total_uninsured_excess"] == 200000.0
+
+    assert client.post("/api/v1/investments/step-up-sip", headers=HDR, json={"monthly_investment": 5000, "expected_annual_return": 11, "tenure_months": 60, "annual_step_up_percent": 10}).status_code == 200
+    assert client.post("/api/v1/investments/govt-scheme", headers=HDR, json={"scheme_code": "ppf", "amount": 50000}).status_code == 200
+    assert client.post("/api/v1/goals/retirement", headers=HDR, json={"current_age": 30, "retirement_age": 25, "life_expectancy": 80, "current_monthly_expenses": 30000}).status_code == 422
+
+    facts_dicgc = compute_verified_facts("How much of my bank deposits is covered under deposit insurance?", {})
+    assert "DICGC" in facts_dicgc.get("suggested_screen", "")
+    facts_cc = compute_verified_facts("How can I understand the cost of my credit card debt?", {})
+    assert "Credit Card" in facts_cc.get("suggested_screen", "")

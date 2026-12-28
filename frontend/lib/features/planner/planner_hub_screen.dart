@@ -9,6 +9,7 @@ import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
 import 'financial_glossary_screen.dart';
+import 'integrated_tools_sheets.dart';
 import 'smart_purchase_planner_screen.dart';
 
 class PlannerHubScreen extends StatelessWidget {
@@ -334,6 +335,29 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(140, 40),
+                ),
+                onPressed: () => showFlatVsReducingSheet(context),
+                icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                label: const Text('Flat vs Reducing'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(140, 40),
+                ),
+                onPressed: () => showCreditCardPayoffSheet(context),
+                icon: const Icon(Icons.credit_card_outlined, size: 18),
+                label: const Text('Credit Card Payoff'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Form(
             key: _formKey,
             child: Column(
@@ -534,9 +558,12 @@ class InvestmentCalculatorsScreen extends StatefulWidget {
 class _InvestmentCalculatorsScreenState
     extends State<InvestmentCalculatorsScreen> {
   String _mode = 'sip';
+  String _govtScheme = 'ppf';
   final _amtCtrl = TextEditingController(text: '10000');
   final _wdCtrl = TextEditingController(text: '15000');
   final _rateCtrl = TextEditingController(text: '11');
+  final _dstRateCtrl = TextEditingController(text: '11');
+  final _stepCtrl = TextEditingController(text: '10');
   final _tenureCtrl = TextEditingController(text: '60');
   Map<String, dynamic>? _result;
   bool _busy = false;
@@ -547,11 +574,23 @@ class _InvestmentCalculatorsScreenState
     _amtCtrl.dispose();
     _wdCtrl.dispose();
     _rateCtrl.dispose();
+    _dstRateCtrl.dispose();
+    _stepCtrl.dispose();
     _tenureCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _calc() async {
+    final amt = AppValidators.parseFiniteAmount(_amtCtrl.text);
+    final rate = AppValidators.parseFiniteAmount(_rateCtrl.text) ?? 0;
+    final tenure = int.tryParse(_tenureCtrl.text.trim());
+    if (amt == null || amt <= 0 || tenure == null || tenure <= 0) {
+      setState(
+        () => _error =
+            'Enter a valid amount greater than ₹0 and tenure in months.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -559,9 +598,6 @@ class _InvestmentCalculatorsScreenState
     });
     try {
       final api = context.read<AuthController>().api;
-      final amt = double.parse(_amtCtrl.text.trim());
-      final rate = double.parse(_rateCtrl.text.trim());
-      final tenure = int.parse(_tenureCtrl.text.trim());
       dynamic res;
       switch (_mode) {
         case 'fd':
@@ -591,12 +627,37 @@ class _InvestmentCalculatorsScreenState
               'tenure_months': tenure,
             },
           );
+        case 'step_up':
+          res = await api.post(
+            '/investments/step-up-sip',
+            data: {
+              'monthly_investment': amt,
+              'expected_annual_return': rate,
+              'tenure_months': tenure,
+              'annual_step_up_percent':
+                  AppValidators.parseFiniteAmount(_stepCtrl.text) ?? 10,
+            },
+          );
+        case 'stp':
+          res = await api.post(
+            '/investments/stp',
+            data: {
+              'source_initial_corpus': amt,
+              'transfer_amount':
+                  AppValidators.parseFiniteAmount(_wdCtrl.text) ?? 10000,
+              'source_annual_return': rate,
+              'destination_annual_return':
+                  AppValidators.parseFiniteAmount(_dstRateCtrl.text) ?? 11,
+              'tenure_months': tenure,
+            },
+          );
         case 'swp':
           res = await api.post(
             '/investments/swp',
             data: {
               'initial_corpus': amt,
-              'monthly_withdrawal': double.parse(_wdCtrl.text.trim()),
+              'monthly_withdrawal':
+                  AppValidators.parseFiniteAmount(_wdCtrl.text) ?? 15000,
               'expected_annual_return': rate,
               'tenure_months': tenure,
             },
@@ -605,6 +666,55 @@ class _InvestmentCalculatorsScreenState
           res = await api.post(
             '/investments/lumpsum',
             data: {'principal': amt, 'tenure_years': tenure / 12.0},
+          );
+        case 'ladder':
+          final part = amt / 3.0;
+          res = await api.post(
+            '/investments/fd-ladder',
+            data: {
+              'total_amount': amt,
+              'rungs': [
+                {
+                  'amount': part,
+                  'annual_interest_rate': rate,
+                  'tenure_months': 12,
+                },
+                {
+                  'amount': part,
+                  'annual_interest_rate': rate + 0.3,
+                  'tenure_months': 24,
+                },
+                {
+                  'amount': amt - part * 2,
+                  'annual_interest_rate': rate + 0.5,
+                  'tenure_months': 36,
+                },
+              ],
+              'reinvest_rate_pct': rate,
+              'horizon_months': 36,
+            },
+          );
+        case 'bond':
+          res = await api.post(
+            '/investments/bond',
+            data: {
+              'face_value': amt,
+              'purchase_price':
+                  AppValidators.parseFiniteAmount(_wdCtrl.text) ?? amt,
+              'coupon_rate_pct': rate,
+              'years_to_maturity': (tenure / 12.0).clamp(0.5, 50.0),
+            },
+          );
+        case 'govt':
+          res = await api.post(
+            '/investments/govt-scheme',
+            data: {
+              'scheme_code': _govtScheme,
+              'amount': amt,
+              'tenure_months': tenure,
+              if (_rateCtrl.text.trim().isNotEmpty)
+                'annual_interest_rate_override': rate,
+            },
           );
       }
       if (mounted) {
@@ -629,11 +739,16 @@ class _InvestmentCalculatorsScreenState
       (e) => e.languageCode,
     );
     final labels = {
-      'fd': 'Principal',
-      'rd': 'Monthly Deposit',
-      'sip': 'Monthly SIP',
-      'swp': 'Initial Corpus',
-      'lumpsum': 'Lump Sum',
+      'fd': 'Amount to deposit in FD',
+      'rd': 'Monthly deposit amount',
+      'sip': 'Regular monthly investment (SIP)',
+      'step_up': 'Starting monthly SIP',
+      'stp': 'Source fund amount to transfer from',
+      'swp': 'How much to invest & withdraw monthly from',
+      'lumpsum': 'One-time investment amount',
+      'ladder': 'Total amount to split across 1/2/3-yr FDs',
+      'bond': 'Bond face value',
+      'govt': 'Deposit / annual contribution amount',
     };
     return Scaffold(
       appBar: AppBar(title: Text(AppStrings.t(lang, 'calcTitle'))),
@@ -647,17 +762,80 @@ class _InvestmentCalculatorsScreenState
                 ButtonSegment(value: 'fd', label: Text('FD')),
                 ButtonSegment(value: 'rd', label: Text('RD')),
                 ButtonSegment(value: 'sip', label: Text('SIP')),
+                ButtonSegment(value: 'step_up', label: Text('Step-up')),
+                ButtonSegment(value: 'stp', label: Text('STP')),
                 ButtonSegment(value: 'swp', label: Text('SWP')),
-                ButtonSegment(value: 'lumpsum', label: Text('Lump Sum')),
+                ButtonSegment(value: 'lumpsum', label: Text('Lump')),
+                ButtonSegment(value: 'ladder', label: Text('Ladder')),
+                ButtonSegment(value: 'bond', label: Text('Bond')),
+                ButtonSegment(value: 'govt', label: Text('Govt')),
               ],
               selected: {_mode},
               onSelectionChanged: (s) => setState(() {
                 _mode = s.first;
                 _result = null;
+                _error = null;
+                if (_mode == 'govt') {
+                  _rateCtrl.clear();
+                } else if (_rateCtrl.text.trim().isEmpty) {
+                  _rateCtrl.text =
+                      _mode == 'fd' || _mode == 'rd' || _mode == 'ladder'
+                      ? '7.0'
+                      : (_mode == 'bond' ? '8.0' : '11.0');
+                }
               }),
             ),
           ),
           const SizedBox(height: 16),
+          if (_mode == 'govt') ...[
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: _govtScheme,
+              decoration: const InputDecoration(
+                labelText: 'Government Small Savings Scheme',
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: 'ppf',
+                  child: Text('PPF (Public Provident Fund)'),
+                ),
+                DropdownMenuItem(
+                  value: 'po_rd',
+                  child: Text('Post Office 5-Year RD'),
+                ),
+                DropdownMenuItem(
+                  value: 'po_td_1y',
+                  child: Text('Post Office 1-Year Time Deposit'),
+                ),
+                DropdownMenuItem(
+                  value: 'po_td_5y',
+                  child: Text('Post Office 5-Year Time Deposit'),
+                ),
+                DropdownMenuItem(
+                  value: 'kvp',
+                  child: Text('Kisan Vikas Patra (KVP)'),
+                ),
+                DropdownMenuItem(
+                  value: 'nsc',
+                  child: Text('National Savings Certificate (NSC)'),
+                ),
+                DropdownMenuItem(
+                  value: 'ssy',
+                  child: Text('Sukanya Samriddhi Yojana (SSY)'),
+                ),
+                DropdownMenuItem(
+                  value: 'scss',
+                  child: Text('Senior Citizens Savings (SCSS)'),
+                ),
+                DropdownMenuItem(
+                  value: 'pomis',
+                  child: Text('Post Office Monthly Income (POMIS)'),
+                ),
+              ],
+              onChanged: (v) => setState(() => _govtScheme = v!),
+            ),
+            const SizedBox(height: 10),
+          ],
           TextField(
             controller: _amtCtrl,
             keyboardType: TextInputType.number,
@@ -667,13 +845,42 @@ class _InvestmentCalculatorsScreenState
             ),
           ),
           const SizedBox(height: 10),
-          if (_mode == 'swp') ...[
+          if (_mode == 'swp' || _mode == 'stp' || _mode == 'bond') ...[
             TextField(
               controller: _wdCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Monthly Withdrawal (INR)',
+              decoration: InputDecoration(
+                labelText: _mode == 'bond'
+                    ? 'Purchase Price (INR)'
+                    : (_mode == 'stp'
+                          ? 'Transfer Amount per Month (INR)'
+                          : 'Monthly Withdrawal (INR)'),
                 prefixText: '₹ ',
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (_mode == 'step_up') ...[
+            TextField(
+              controller: _stepCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Yearly SIP Increase (%)',
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (_mode == 'stp') ...[
+            TextField(
+              controller: _dstRateCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Destination Fund Assumed Return (%)',
               ),
             ),
             const SizedBox(height: 10),
@@ -685,8 +892,14 @@ class _InvestmentCalculatorsScreenState
                 decimal: true,
                 signed: true,
               ),
-              decoration: const InputDecoration(
-                labelText: 'Expected Annual Rate / Return (%)',
+              decoration: InputDecoration(
+                labelText: _mode == 'govt'
+                    ? 'Optional Rate Override (% — blank uses official verified rate)'
+                    : (_mode == 'bond'
+                          ? 'Annual Coupon Rate (%)'
+                          : (_mode == 'stp'
+                                ? 'Source Fund Assumed Return (%)'
+                                : 'Expected Annual Rate / Return (%)')),
               ),
             ),
             const SizedBox(height: 10),
@@ -961,6 +1174,29 @@ class _GoalsScreenState extends State<GoalsScreen> {
                       ),
                     ),
                   ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(140, 42),
+                      ),
+                      onPressed: () => showRetirementPlannerSheet(context),
+                      icon: const Icon(Icons.elderly_rounded, size: 18),
+                      label: const Text('Retirement Planner'),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(140, 42),
+                      ),
+                      onPressed: () => showChildGoalSheet(context),
+                      icon: const Icon(Icons.child_care_rounded, size: 18),
+                      label: const Text('Child Future Plan'),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 16),
                 SectionHeader(title: 'Financial Goals'),
                 if (_goals.isEmpty)

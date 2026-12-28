@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -22,7 +23,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._lock = threading.Lock()
 
     async def dispatch(self, request: Request, call_next):
-        if request.url.path in {"/health", "/api/v1/health", "/docs", "/openapi.json"}:
+        if os.environ.get("APP_ENV") == "test" or request.url.path in {"/health", "/api/v1/health", "/docs", "/openapi.json"}:
             return await call_next(request)
         client_host = request.client.host if request.client else "unknown"
         now = time.monotonic()
