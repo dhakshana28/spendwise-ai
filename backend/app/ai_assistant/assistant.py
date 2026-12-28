@@ -15,8 +15,16 @@ import re
 from typing import Any
 
 from app.config.settings import Settings
+from app.financial_engine.india_planning import (
+    analyze_credit_card_payoff,
+    analyze_dicgc_exposure,
+    calculate_retirement_plan,
+    calculate_step_up_sip,
+    calculate_stp,
+    simulate_auto_sweep,
+)
 from app.financial_engine.loans import calculate_emi, evaluate_affordability
-from app.utils.money import format_inr
+from app.utils.money import format_inr, paise_to_float
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +105,14 @@ def _extract_purchase_scenario(text: str) -> dict[str, Any]:
     return out
 
 
-def compute_verified_facts(question: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+def compute_verified_facts(
+    question: str,
+    snapshot: dict[str, Any],
+    *,
+    accounts: list[dict[str, Any]] | None = None,
+    assets: list[dict[str, Any]] | None = None,
+    liabilities: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Run real deterministic backend calculations relevant to the user's question."""
     low = question.lower()
     facts: dict[str, Any] = {
@@ -214,28 +229,110 @@ def compute_verified_facts(question: str, snapshot: dict[str, Any]) -> dict[str,
                 "affordability": aff,
             }
 
-    # Route guidance & live domain context hints (no fabricated values)
+    # Execute REAL backend calculation engines (never just routing hints!)
     suggested_screen: str | None = None
     if any(k in low for k in ("deposit insurance", "dicgc", "5 lakh cover", "insured bank")):
         suggested_screen = "Accounts → Deposit Insurance (DICGC)"
-        facts["dicgc_rule_summary"] = (
-            "DICGC covers up to ₹5,00,000 per depositor per insured bank (principal + accrued interest "
-            "combined, same right & capacity, effective 4 Feb 2020). Cash in hand, mutual funds, stocks, "
-            "and corporate bonds are excluded."
-        )
+        if accounts is not None:
+            facts["dicgc_analysis"] = analyze_dicgc_exposure(accounts=accounts, assets=assets or [])
+        else:
+            facts["dicgc_rule_summary"] = (
+                "DICGC covers up to ₹5,00,000 per depositor per insured bank (principal + accrued interest "
+                "combined, same right & capacity, effective 4 Feb 2020). Enable context sharing to calculate "
+                "your exact bank-wise exposure."
+            )
     elif any(k in low for k in ("auto-sweep", "auto sweep", "idle money", "sweep fd")):
         suggested_screen = "Accounts → Idle Money & Auto-Sweep"
+        if accounts:
+            bank_sweeps: list[dict[str, Any]] = []
+            for a in accounts:
+                if a.get("status") == "archived" or a.get("is_wallet") or a.get("account_type") == "cash_wallet":
+                    continue
+                bal = (
+                    paise_to_float(int(a["current_balance_paise"]))
+                    if a.get("current_balance_paise") is not None
+                    else float(a.get("current_balance", 0.0))
+                )
+                if bal > 0:
+                    sim = simulate_auto_sweep(bal, threshold_amount=min(bal, 50_000.0), savings_rate_pct=3.0, fd_rate_pct=7.0, tenure_months=12)
+                    bank_sweeps.append({
+                        "account_name": a.get("nickname") or a.get("bank_name") or "Bank Account",
+                        "bank_name": a.get("bank_name") or "Bank",
+                        **sim,
+                    })
+            if bank_sweeps:
+                facts["auto_sweep_analysis"] = {
+                    "assumed_threshold": 50_000.0,
+                    "assumed_savings_rate_pct": 3.0,
+                    "assumed_fd_rate_pct": 7.0,
+                    "per_account": bank_sweeps,
+                }
     elif any(k in low for k in ("credit card", "minimum due", "card debt")):
         suggested_screen = "Planner → Loan Planner → Credit Card Payoff"
-        facts["credit_card_note"] = (
-            "Paying only the minimum due (typically 5%) can trap balances under 36%–42%+ annualized "
-            "interest. Use the Credit Card Payoff tab inside Loan Planner for exact debt-free timelines."
-        )
+        cc_list = [item for item in (liabilities or []) if str(item.get("category") or "") == "credit_card"]
+        if cc_list:
+            cc_results = []
+            for c in cc_list:
+                bal = (
+                    paise_to_float(int(c["outstanding_balance_paise"]))
+                    if c.get("outstanding_balance_paise") is not None
+                    else float(c.get("outstanding_balance", 0.0))
+                )
+                if bal > 0:
+                    ann_r = float(c.get("annual_interest_rate") or 42.0)
+                    mo_r = round(((1.0 + ann_r / 100.0) ** (1.0 / 12.0) - 1.0) * 100.0, 2)
+                    pay = max(2000.0, bal * 0.15)
+                    cc_results.append({
+                        "card_name": c.get("name") or "Credit Card",
+                        **analyze_credit_card_payoff(bal, monthly_interest_rate_pct=mo_r, fixed_monthly_payment=pay),
+                    })
+            if cc_results:
+                facts["credit_card_analysis"] = cc_results
+        else:
+            facts["credit_card_note"] = (
+                "No credit card debt is recorded yet. Paying only the 5% minimum due on 36%–42%+ APR cards "
+                "can trap balances for years — open Credit Card Payoff to simulate any card balance."
+            )
     elif any(k in low for k in ("retirement", "retire", "pension", "corpus for old age")):
         suggested_screen = "Planner → Goals → Retirement Planner"
+        age = profile_est.get("age")
+        if age and int(age) >= 18 and int(age) < 60 and eff_expenses > 0:
+            facts["retirement_analysis"] = calculate_retirement_plan(
+                current_age=int(age),
+                retirement_age=60,
+                life_expectancy=85,
+                current_monthly_expenses=eff_expenses,
+                existing_savings=float(snapshot.get("total_investments", 0.0)) + float(facts["liquid_funds"]),
+            )
+        else:
+            facts["retirement_missing_inputs"] = (
+                "To compute your exact retirement corpus, please provide your current age, planned retirement age, "
+                "and monthly living expenses (or complete your Financial Profile)."
+            )
+    elif any(k in low for k in ("step-up", "step up")):
+        suggested_screen = "Planner → Investment Calculators (Step-up)"
+        amt = _extract_rupee_amount(question)
+        if amt and amt > 0:
+            facts["step_up_sip_analysis"] = calculate_step_up_sip(
+                monthly_investment=amt,
+                expected_annual_return=11.0,
+                tenure_months=120,
+                annual_step_up_percent=10.0,
+            )
+    elif "stp" in low:
+        suggested_screen = "Planner → Investment Calculators (STP)"
+        amt = _extract_rupee_amount(question)
+        if amt and amt >= 10000:
+            facts["stp_analysis"] = calculate_stp(
+                source_initial_corpus=amt,
+                transfer_amount=round(amt / 12.0, 2),
+                source_annual_return=6.5,
+                destination_annual_return=11.0,
+                tenure_months=12,
+            )
     elif any(k in low for k in ("child", "education goal", "sukanya", "ssy", "college fund")):
         suggested_screen = "Planner → Goals → Child Future Planner"
-    elif any(k in low for k in ("stp", "step-up", "step up", "ladder", "bond", "ppf", "nsc", "kvp", "scss", "pomis")):
+    elif any(k in low for k in ("ladder", "bond", "ppf", "nsc", "kvp", "scss", "pomis")):
         suggested_screen = "Planner → Investment Calculators"
     elif any(k in low for k in ("flat rate", "reducing balance", "compare loan")):
         suggested_screen = "Planner → Loan Planner → Flat vs Reducing"
@@ -302,6 +399,43 @@ def _deterministic_fallback(question: str, facts: dict[str, Any], include_contex
     elif facts.get("purchase_validation_error"):
         lines.append(f"• **Input check:** {facts['purchase_validation_error']}")
 
+    dicgc = facts.get("dicgc_analysis")
+    if dicgc:
+        lines.append(
+            f"**DICGC Deposit Insurance Exposure (₹5L/bank limit):**\n"
+            f"• Eligible deposits: {format_inr(dicgc['total_eligible_deposits'])}\n"
+            f"• Within insurance limit: {format_inr(dicgc['total_insured_amount'])}\n"
+            f"• Above insurance limit: {format_inr(dicgc['total_uninsured_excess'])}\n"
+            f"• Excluded (cash/MFs/stocks/bonds): {format_inr(dicgc['excluded_non_deposit_assets_and_cash'])}"
+        )
+
+    ret = facts.get("retirement_analysis")
+    if ret:
+        lines.append(
+            f"**Verified Retirement Projection (age {ret['current_age']} → {ret['retirement_age']}):**\n"
+            f"• Monthly expense at retirement: {format_inr(ret['monthly_expense_at_retirement'])}\n"
+            f"• Required retirement corpus: {format_inr(ret['required_retirement_corpus'])}\n"
+            f"• Required monthly investment: {format_inr(ret['required_monthly_investment'])}"
+        )
+
+    cc_list = facts.get("credit_card_analysis")
+    if cc_list:
+        for c in cc_list:
+            lines.append(
+                f"**Credit Card Payoff ({c['card_name']}):**\n"
+                f"• Balance: {format_inr(c['outstanding_balance'])} (~{c['annualized_interest_pct']}% APR)\n"
+                f"• Estimated interest saved vs minimum due: {format_inr(c['estimated_interest_saved'] or 0)}"
+            )
+
+    sw = facts.get("auto_sweep_analysis")
+    if sw:
+        lines.append("**Per-Account Auto-Sweep FD Simulation (₹50,000 threshold, 3% vs 7% assumed):**")
+        for acc in sw["per_account"]:
+            lines.append(
+                f"• {acc['account_name']}: Sweep {format_inr(acc['potential_sweep_amount'])} → "
+                f"Extra gross interest ~{format_inr(acc['estimated_additional_gross_interest'])}/yr"
+            )
+
     pa = facts.get("illustrative_purchase_analysis")
     if pa:
         aff = pa["affordability"]
@@ -336,6 +470,9 @@ def generate_assistant_reply(
     include_context: bool,
     consent_confirmed: bool,
     conversation_history: list[dict[str, Any]] | None = None,
+    accounts: list[dict[str, Any]] | None = None,
+    assets: list[dict[str, Any]] | None = None,
+    liabilities: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Generate a grounded financial explanation using Gemini API or verified fallback."""
     clean_question = _mask_sensitive_numbers((question or "").strip())
@@ -350,7 +487,13 @@ def generate_assistant_reply(
         }
 
     use_context = include_context and consent_confirmed
-    facts = compute_verified_facts(clean_question, snapshot)
+    facts = compute_verified_facts(
+        clean_question,
+        snapshot,
+        accounts=accounts if use_context else None,
+        assets=assets if use_context else None,
+        liabilities=liabilities if use_context else None,
+    )
 
     if not settings.gemini_api_key:
         reply = _deterministic_fallback(clean_question, facts, use_context)

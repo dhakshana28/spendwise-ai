@@ -449,9 +449,18 @@ def analyze_dicgc_exposure(
     bank_totals: dict[str, dict[str, Any]] = {}
     excluded_total = 0.0
 
+    # Deduplicate by account/asset id so nothing is double-counted
+    seen_acc_ids: set[str] = set()
+    seen_ast_ids: set[str] = set()
+
     for acc in accounts:
         if acc.get("status") == "archived":
             continue
+        acc_id = str(acc.get("id") or "")
+        if acc_id and acc_id in seen_acc_ids:
+            continue
+        if acc_id:
+            seen_acc_ids.add(acc_id)
         is_wallet = bool(acc.get("is_wallet")) or acc.get("account_type") == "cash_wallet"
         if "current_balance_paise" in acc and acc["current_balance_paise"] is not None:
             bal = max(0.0, paise_to_float(int(acc["current_balance_paise"])))
@@ -461,12 +470,28 @@ def analyze_dicgc_exposure(
             excluded_total += bal
             continue
         raw_bank = str(acc.get("bank_name") or "Unknown Bank").strip()
-        key = " ".join(raw_bank.lower().split())
-        entry = bank_totals.setdefault(key, {"bank_name": raw_bank, "account_count": 0, "principal": 0.0, "fd_deposits": 0.0, "accrued_interest": 0.0})
+        cap = str(acc.get("ownership_capacity") or "individual").strip().lower()
+        key = f"{' '.join(raw_bank.lower().split())}::{cap}"
+        entry = bank_totals.setdefault(
+            key,
+            {
+                "bank_name": raw_bank,
+                "ownership_capacity": cap,
+                "account_count": 0,
+                "principal": 0.0,
+                "fd_deposits": 0.0,
+                "accrued_interest": 0.0,
+            },
+        )
         entry["account_count"] += 1
         entry["principal"] += bal
 
     for ast in (assets or []):
+        ast_id = str(ast.get("id") or "")
+        if ast_id and ast_id in seen_ast_ids:
+            continue
+        if ast_id:
+            seen_ast_ids.add(ast_id)
         cat = str(ast.get("category") or "")
         if "current_value_paise" in ast and ast["current_value_paise"] is not None:
             val = max(0.0, paise_to_float(int(ast["current_value_paise"])))
@@ -474,8 +499,19 @@ def analyze_dicgc_exposure(
             val = max(0.0, float(ast.get("current_value", 0.0)))
         if cat in {"fixed_deposit", "recurring_deposit"}:
             bank_hint = str(ast.get("bank_name") or ast.get("notes") or ast.get("name") or "Bank Deposit").strip()
-            key = " ".join(bank_hint.lower().split())
-            entry = bank_totals.setdefault(key, {"bank_name": bank_hint, "account_count": 0, "principal": 0.0, "fd_deposits": 0.0, "accrued_interest": 0.0})
+            cap = str(ast.get("ownership_capacity") or "individual").strip().lower()
+            key = f"{' '.join(bank_hint.lower().split())}::{cap}"
+            entry = bank_totals.setdefault(
+                key,
+                {
+                    "bank_name": bank_hint,
+                    "ownership_capacity": cap,
+                    "account_count": 0,
+                    "principal": 0.0,
+                    "fd_deposits": 0.0,
+                    "accrued_interest": 0.0,
+                },
+            )
             entry["fd_deposits"] += val
         else:
             excluded_total += val
@@ -485,7 +521,8 @@ def analyze_dicgc_exposure(
     tot_insured = 0.0
     tot_excess = 0.0
     for key, e in bank_totals.items():
-        accrued = accrued_map.get(key, 0.0)
+        bank_only_key = key.split("::", 1)[0]
+        accrued = accrued_map.get(key, accrued_map.get(bank_only_key, 0.0))
         e["accrued_interest"] = accrued
         elig = e["principal"] + e["fd_deposits"] + accrued
         insured = min(elig, limit)
@@ -495,6 +532,7 @@ def analyze_dicgc_exposure(
         tot_excess += excess
         banks_report.append({
             "bank_name": e["bank_name"],
+            "ownership_capacity": e["ownership_capacity"],
             "account_count": e["account_count"],
             "bank_account_balance": float(round_inr(e["principal"])),
             "fd_rd_balance": float(round_inr(e["fd_deposits"])),

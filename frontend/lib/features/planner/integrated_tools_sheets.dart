@@ -19,11 +19,14 @@ void showDicgcExposureSheet(BuildContext context) {
   );
 }
 
-void showAutoSweepSheet(BuildContext context, {required double bankBalance}) {
+void showAutoSweepSheet(
+  BuildContext context, {
+  required List<Map<String, dynamic>> bankAccounts,
+}) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _AutoSweepSheet(initialBalance: bankBalance),
+    builder: (_) => _AutoSweepSheet(bankAccounts: bankAccounts),
   );
 }
 
@@ -264,11 +267,11 @@ class _DicgcSheetState extends State<_DicgcSheet> {
                     child: ListTile(
                       dense: true,
                       title: Text(
-                        '${b['bank_name']} (${b['account_count']} acct)',
+                        '${b['bank_name']} (${b['ownership_capacity'] ?? 'individual'} • ${b['account_count']} acct)',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
-                        'Eligible: ${AppFormatters.compactInr(b['eligible_deposit_amount'] as num?)} • Covered: ${AppFormatters.compactInr(b['insured_amount'] as num?)}',
+                        'Eligible: ${AppFormatters.compactInr(b['eligible_deposit_amount'] as num?)} • Accrued: ${AppFormatters.compactInr(b['accrued_interest'] as num?)} • Covered: ${AppFormatters.compactInr(b['insured_amount'] as num?)}',
                       ),
                       trailing: StatusPill(
                         label: b['status'] == 'above_limit'
@@ -292,16 +295,20 @@ class _DicgcSheetState extends State<_DicgcSheet> {
 }
 
 class _AutoSweepSheet extends StatefulWidget {
-  const _AutoSweepSheet({required this.initialBalance});
-  final double initialBalance;
+  const _AutoSweepSheet({required this.bankAccounts});
+  final List<Map<String, dynamic>> bankAccounts;
 
   @override
   State<_AutoSweepSheet> createState() => _AutoSweepSheetState();
 }
 
 class _AutoSweepSheetState extends State<_AutoSweepSheet> {
+  String? _selectedAccountId;
   late final _balCtrl = TextEditingController(
-    text: widget.initialBalance.toStringAsFixed(0),
+    text: widget.bankAccounts.isNotEmpty
+        ? (((widget.bankAccounts.first['current_balance'] as num?) ?? 0))
+              .toStringAsFixed(0)
+        : '0',
   );
   final _threshCtrl = TextEditingController(text: '50000');
   final _savRateCtrl = TextEditingController(text: '3.0');
@@ -310,6 +317,14 @@ class _AutoSweepSheetState extends State<_AutoSweepSheet> {
   Map<String, dynamic>? _res;
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.bankAccounts.isNotEmpty) {
+      _selectedAccountId = widget.bankAccounts.first['id']?.toString();
+    }
+  }
 
   @override
   void dispose() {
@@ -378,15 +393,46 @@ class _AutoSweepSheetState extends State<_AutoSweepSheet> {
       termKey: 'fd',
       children: [
         const Text(
-          'See how much extra interest idle bank cash could earn above your comfortable balance. No real money is moved.',
+          'Select ONE individual bank account to see how much extra interest idle cash above your threshold could earn. Auto-sweep applies per bank account, never across combined balances.',
           style: TextStyle(fontSize: 12.5),
         ),
         const SizedBox(height: 10),
+        if (widget.bankAccounts.isNotEmpty) ...[
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _selectedAccountId,
+            decoration: const InputDecoration(labelText: 'Select Bank Account'),
+            items: widget.bankAccounts
+                .map(
+                  (a) => DropdownMenuItem<String>(
+                    value: a['id']?.toString(),
+                    child: Text(
+                      '${a['nickname']} (${a['bank_name']}) — ${AppFormatters.compactInr(a['current_balance'] as num?)}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                )
+                .toList(),
+            onChanged: (id) {
+              final chosen = widget.bankAccounts.firstWhere(
+                (a) => a['id']?.toString() == id,
+                orElse: () => widget.bankAccounts.first,
+              );
+              setState(() {
+                _selectedAccountId = id;
+                _balCtrl.text = (((chosen['current_balance'] as num?) ?? 0))
+                    .toStringAsFixed(0);
+                _res = null;
+              });
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
         TextField(
           controller: _balCtrl,
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(
-            labelText: 'Savings Balance (INR)',
+            labelText: 'Selected Account Balance (INR)',
             prefixText: '₹ ',
           ),
         ),

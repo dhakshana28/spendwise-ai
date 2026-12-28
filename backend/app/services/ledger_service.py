@@ -1009,6 +1009,8 @@ def compute_financial_snapshot(
             "existing_obligations": float(profile.get("existing_obligations_estimate", 0)),
             "preferred_emergency_months": int(profile.get("preferred_emergency_months", 6)),
             "risk_tolerance": profile.get("risk_tolerance", "moderate"),
+            "employment_type": profile.get("employment_type", "salaried"),
+            "age": profile.get("age"),
         }
 
     goals = preloaded.get("financial_goals", [])

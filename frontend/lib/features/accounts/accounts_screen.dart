@@ -447,7 +447,7 @@ class _AccountsHubScreenState extends State<AccountsHubScreen>
                   minimumSize: const Size(140, 44),
                 ),
                 onPressed: () =>
-                    showAutoSweepSheet(context, bankBalance: totalBank),
+                    showAutoSweepSheet(context, bankAccounts: banks),
                 icon: const Icon(Icons.savings_outlined, size: 18),
                 label: const Text('Auto-Sweep'),
               ),

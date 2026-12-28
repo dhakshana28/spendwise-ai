@@ -222,6 +222,28 @@ def generate_strategy_templates(
             fd_ladder=True,
             risk_level="Low",
         ),
+        AllocationPlan(
+            strategy_key="G3_step_up_sip",
+            strategy_label="G (Step-up). 10% Annual Step-up SIP",
+            description="Directs spare monthly cash into an equity SIP increasing 10% each year (compares vs flat SIP & prepayment).",
+            down_payment=dp_g,
+            emergency_reserve=min(em_req, max(0.0, avail - dp_g - _estimate_fees(inp, max(0.0, total_cost - dp_g)))),
+            sip_monthly=extra_budget,
+            sip_step_up_annual_pct=10.0,
+            risk_level="Moderate-High",
+        ),
+        AllocationPlan(
+            strategy_key="M_loan_stp",
+            strategy_label="M. Loan + Gradual STP to Equity",
+            description="Parks remaining deployable funds in a lower-risk source pool and moves them gradually into equity via STP.",
+            down_payment=dp_e,
+            emergency_reserve=min(em_req, max(0.0, avail - dp_e - fees_e)),
+            sip_funding_pool=rem_e * 0.85,
+            sip_monthly=round(min(rem_e * 0.85 / 12.0, 50_000.0), 0) if rem_e > 0 else 0.0,
+            fd_initial=rem_e * 0.15,
+            fd_mode="cumulative",
+            risk_level="Moderate",
+        ),
     ]
 
     if delay_k > 0:

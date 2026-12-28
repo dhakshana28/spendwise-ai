@@ -20,6 +20,7 @@ import 'package:spendwise_ai/features/assistant/assistant_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
 import 'package:spendwise_ai/features/planner/financial_glossary_screen.dart';
+import 'package:spendwise_ai/features/planner/integrated_tools_sheets.dart';
 import 'package:spendwise_ai/features/planner/planner_hub_screen.dart';
 import 'package:spendwise_ai/features/planner/smart_purchase_planner_screen.dart';
 import 'package:spendwise_ai/providers/app_providers.dart';
@@ -1341,6 +1342,107 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Ask SpendWise AI'), findsOneWidget);
         expect(find.text('Verified Calculation Mode'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Integrated Per-Account Auto-Sweep & Investment Calculators UI', () {
+    testWidgets(
+      'AutoSweepSheet selects individual bank accounts and renders cleanly on 360dp dark mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'immediate_savings_retained': 50000.0,
+            'potential_sweep_amount': 150000.0,
+            'estimated_reverse_sweep_penalty': 0.0,
+            'estimated_additional_gross_interest': 6000.0,
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_sw',
+          email: 'sw@example.com',
+        );
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => ElevatedButton(
+                    onPressed: () => showAutoSweepSheet(
+                      ctx,
+                      bankAccounts: [
+                        {
+                          'id': 'a1',
+                          'nickname': 'SBI Salary',
+                          'bank_name': 'SBI',
+                          'current_balance': 200000.0,
+                        },
+                        {
+                          'id': 'a2',
+                          'nickname': 'HDFC Savings',
+                          'bank_name': 'HDFC',
+                          'current_balance': 80000.0,
+                        },
+                      ],
+                    ),
+                    child: const Text('Open AutoSweep'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open AutoSweep'));
+        await tester.pumpAndSettle();
+        expect(find.text('Select Bank Account'), findsOneWidget);
+        expect(find.text('200000'), findsOneWidget);
+        await tester.tap(find.text('Simulate Auto-Sweep (1 Year)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Potential sweep to FD'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'InvestmentCalculatorsScreen exposes all 10 modes without overflow',
+      (tester) async {
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'en',
+        );
+        final api = _buildMockApi(responder: (_) => {'ok': true});
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_inv',
+          email: 'inv@example.com',
+        );
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(value: exp),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const InvestmentCalculatorsScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('FD'), findsOneWidget);
+        expect(find.text('Step-up'), findsOneWidget);
+        expect(find.text('STP'), findsOneWidget);
+        expect(find.text('Govt'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

@@ -218,3 +218,67 @@ def test_api_endpoints_and_ai_routing_hints(client: TestClient):
     assert "DICGC" in facts_dicgc.get("suggested_screen", "")
     facts_cc = compute_verified_facts("How can I understand the cost of my credit card debt?", {})
     assert "Credit Card" in facts_cc.get("suggested_screen", "")
+
+
+def test_dicgc_ownership_capacity_and_duplicate_id_prevention():
+    res = analyze_dicgc_exposure(
+        accounts=[
+            {"id": "acc_1", "bank_name": "ICICI", "ownership_capacity": "individual", "current_balance": 400000},
+            {"id": "acc_1", "bank_name": "ICICI", "ownership_capacity": "individual", "current_balance": 400000},  # duplicate ID ignored
+            {"id": "acc_2", "bank_name": "ICICI", "ownership_capacity": "joint", "current_balance": 300000},
+        ],
+        accrued_interest_by_bank={"icici::individual": 150000},
+    )
+    # Individual: 4L + 1.5L accrued = 5.5L (5L covered, 0.5L excess). Joint: 3L (3L covered, 0 excess).
+    assert res["total_eligible_deposits"] == 850000.0
+    assert res["total_insured_amount"] == 800000.0
+    assert res["total_uninsured_excess"] == 50000.0
+
+
+def test_ai_chat_executes_real_engines_for_authenticated_user(client: TestClient):
+    uid_hdr = {"Authorization": "Bearer dev:u_ai_exec"}
+    client.put("/api/v1/profile", headers=uid_hdr, json={"full_name": "Arun", "age": 30, "monthly_living_expenses_estimate": 40000, "monthly_take_home_salary": 100000})
+    client.post("/api/v1/accounts", headers=uid_hdr, json={"bank_name": "SBI", "nickname": "SBI Main", "opening_balance": 650000})
+    client.post("/api/v1/accounts", headers=uid_hdr, json={"bank_name": "Cash", "nickname": "Wallet", "account_type": "cash_wallet", "opening_balance": 20000})
+    client.post("/api/v1/liabilities", headers=uid_hdr, json={"name": "HDFC Card", "category": "credit_card", "original_principal": 40000, "outstanding_balance": 40000, "annual_interest_rate": 42.0})
+
+    # DICGC live execution via AI Chat
+    r_dicgc = client.post("/api/v1/assistant/message", headers=uid_hdr, json={"message": "How much of my bank deposits is covered under deposit insurance?", "include_financial_context": True, "consent_confirmed": True})
+    assert r_dicgc.status_code == 200
+    assert r_dicgc.json()["verified_facts"]["dicgc_analysis"]["total_uninsured_excess"] == 150000.0
+
+    # Auto-sweep per-account execution via AI Chat
+    r_sw = client.post("/api/v1/assistant/message", headers=uid_hdr, json={"message": "Simulate auto-sweep FD for my idle money", "include_financial_context": True, "consent_confirmed": True})
+    assert r_sw.status_code == 200
+    assert len(r_sw.json()["verified_facts"]["auto_sweep_analysis"]["per_account"]) == 1
+
+    # Credit card payoff execution via AI Chat
+    r_cc = client.post("/api/v1/assistant/message", headers=uid_hdr, json={"message": "How can I understand the cost of my credit card debt?", "include_financial_context": True, "consent_confirmed": True})
+    assert r_cc.status_code == 200
+    assert r_cc.json()["verified_facts"]["credit_card_analysis"][0]["outstanding_balance"] == 40000.0
+
+    # Retirement execution via AI Chat
+    r_ret = client.post("/api/v1/assistant/message", headers=uid_hdr, json={"message": "How much should I save for retirement?", "include_financial_context": True, "consent_confirmed": True})
+    assert r_ret.status_code == 200
+    assert r_ret.json()["verified_facts"]["retirement_analysis"]["required_retirement_corpus"] > 10_000_000
+
+
+def test_purchase_optimizer_includes_step_up_sip_and_stp():
+    from app.purchase_planner.cashflow_simulator import SimulationInputs
+    from app.purchase_planner.strategy_optimizer import generate_strategy_templates
+
+    inp = SimulationInputs(
+        purchase_price=1_000_000,
+        available_capital=1_000_000,
+        monthly_income=100_000,
+        essential_expenses=35_000,
+        discretionary_expenses=10_000,
+        emergency_reserve_required=200_000,
+        horizon_months=60,
+    )
+    keys = {p.strategy_key for p in generate_strategy_templates(inp)}
+    assert "G3_step_up_sip" in keys
+    assert "M_loan_stp" in keys
+    assert "J_fd_ladder" in keys
+    assert "C_loan_swp" in keys
+

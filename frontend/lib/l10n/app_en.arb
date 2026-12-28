@@ -56,5 +56,17 @@
   "qaIncrementalBenefit": "Difference vs paying fully with savings",
   "qaNetWorth": "Projected net worth",
   "calcTitle": "Investment Calculators",
-  "calcBtn": "Calculate Projection"
+  "calcBtn": "Calculate Projection",
+  "autoSweepBtn": "Auto-Sweep",
+  "dicgcBtn": "DICGC Cover",
+  "flatVsReducingBtn": "Flat vs Reducing",
+  "creditCardPayoffBtn": "Credit Card Payoff",
+  "retirementBtn": "Retirement Planner",
+  "childGoalBtn": "Child Future Plan",
+  "selectBankAccount": "Select Bank Account",
+  "ownershipCapacity": "Ownership Capacity",
+  "withinLimit": "Within ₹5L Limit",
+  "aboveLimit": "Above ₹5L Limit",
+  "perAccountNote": "Auto-sweep applies per bank account, never across combined balances.",
+  "invalidAmountErr": "Enter a valid amount greater than ₹0."
 }
