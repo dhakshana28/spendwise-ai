@@ -19,6 +19,7 @@ import 'package:spendwise_ai/features/accounts/accounts_screen.dart';
 import 'package:spendwise_ai/features/assistant/assistant_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
+import 'package:spendwise_ai/features/planner/financial_education_widgets.dart';
 import 'package:spendwise_ai/features/planner/financial_glossary_screen.dart';
 import 'package:spendwise_ai/features/planner/integrated_tools_sheets.dart';
 import 'package:spendwise_ai/features/planner/planner_hub_screen.dart';
@@ -1444,6 +1445,169 @@ void main() {
         expect(find.text('Step-up'), findsOneWidget);
         expect(find.text('STP'), findsOneWidget);
         expect(find.text('Govt'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Guided Financial Education & Timelines UI', () {
+    testWidgets(
+      'ProductExplainerCard expands and renders all 6 educational sections in dark mode',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: ProductExplainerCard(termKey: 'swp'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Understand SWP'), findsOneWidget);
+        await tester.tap(find.textContaining('Understand SWP'));
+        await tester.pumpAndSettle();
+        expect(find.text('What is it & meaning'), findsOneWidget);
+        expect(find.text('How it works'), findsOneWidget);
+        expect(find.text('Illustrative example'), findsOneWidget);
+        expect(find.text('Benefits'), findsOneWidget);
+        expect(find.text('Risks & liquidity limits'), findsOneWidget);
+        expect(find.text('Who should consider it'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'InvestmentCalculatorsScreen(initialMode: swp) shows Projection Horizon, narrative, chart & Explain with AI',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'initial_corpus': 500000.0,
+            'monthly_withdrawal': 15000.0,
+            'expected_annual_return': 8.0,
+            'tenure_months': 24,
+            'remaining_corpus': 210000.0,
+            'sustainable': true,
+            'schedule': List.generate(
+              24,
+              (i) => {
+                'month': i + 1,
+                'opening_balance': 500000.0 - i * 12000.0,
+                'return_earned': 2500.0,
+                'actual_withdrawal': 15000.0,
+                'closing_balance': 500000.0 - (i + 1) * 12000.0,
+              },
+            ),
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_swp',
+          email: 'swp@example.com',
+        );
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'en',
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(value: exp),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const InvestmentCalculatorsScreen(initialMode: 'swp'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Understand SWP'), findsOneWidget);
+        await tester.tap(
+          find.widgetWithText(FilledButton, 'Calculate Projection'),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('What This Result Means'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('What This Result Means'), findsOneWidget);
+        expect(find.textContaining('no fixed maturity'), findsOneWidget);
+        expect(find.text('Explain with AI'), findsOneWidget);
+        expect(find.text('Contributions vs Projected Value'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'LoanTimelineSection renders narrative, dates, chart, expandable year schedule & Explain with AI',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final schedule = List.generate(
+          24,
+          (i) => {
+            'month': i + 1,
+            'emi_paid': 20000.0,
+            'principal_component': 15000.0,
+            'interest_component': 5000.0,
+            'closing_balance': (480000.0 - (i + 1) * 15000.0).clamp(
+              0.0,
+              500000.0,
+            ),
+          },
+        );
+        final loanRes = {
+          'loan_principal': 480000.0,
+          'annual_interest_rate': 9.2,
+          'monthly_emi': 20000.0,
+          'total_interest': 80000.0,
+          'total_repayment': 560000.0,
+          'actual_tenure_months': 24,
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: LoanTimelineSection(
+                  loanRes: loanRes,
+                  schedule: schedule,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('What This Loan Means For You'), findsOneWidget);
+        expect(find.text('Explain with AI'), findsOneWidget);
+        expect(find.text('Remaining Loan Balance Over Time'), findsOneWidget);
+        expect(find.textContaining('Year 1'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.scrollUntilVisible(
+          find.textContaining('Year 1'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.textContaining('Year 1'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Month 1 • EMI'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

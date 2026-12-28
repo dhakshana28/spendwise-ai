@@ -8,7 +8,9 @@ import '../planner/planner_hub_screen.dart';
 import '../planner/smart_purchase_planner_screen.dart';
 
 class AiAssistantScreen extends StatefulWidget {
-  const AiAssistantScreen({super.key});
+  const AiAssistantScreen({super.key, this.initialPrompt});
+
+  final String? initialPrompt;
 
   @override
   State<AiAssistantScreen> createState() => _AiAssistantScreenState();
@@ -23,6 +25,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   String? _conversationId;
   bool _shareContext = true;
   bool _sending = false;
+  bool _initialPromptSent = false;
   int _reqSeq = 0;
 
   static const int _maxMessageLength = 2000;
@@ -47,6 +50,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       _auth = nextAuth;
       _auth!.addListener(_onAuthChanged);
       _syncUid(nextAuth.userId, fromInit: true);
+    }
+    if (!_initialPromptSent &&
+        widget.initialPrompt != null &&
+        widget.initialPrompt!.trim().isNotEmpty) {
+      _initialPromptSent = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _send(widget.initialPrompt);
+      });
     }
   }
 

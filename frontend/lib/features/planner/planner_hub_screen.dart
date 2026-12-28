@@ -8,6 +8,7 @@ import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
+import 'financial_education_widgets.dart';
 import 'financial_glossary_screen.dart';
 import 'integrated_tools_sheets.dart';
 import 'smart_purchase_planner_screen.dart';
@@ -170,10 +171,17 @@ class PlannerHubScreen extends StatelessWidget {
             Icons.trending_up_rounded,
             AppStrings.t(lang, 'growSavings'),
             isAdv
-                ? 'FD, RD, SIP, SWP (with depletion) & Lump Sum multi-scenario calculators'
-                : 'Compare safe bank deposits (FD/RD) and regular investments (SIP/SWP)',
+                ? 'FD, RD, SIP, Step-up SIP, STP, SWP, Lump Sum, FD Ladder, Bond & Govt schemes'
+                : 'Compare safe bank deposits (FD/RD) and regular investments (SIP/Step-up)',
             AppColors.accent,
-            const InvestmentCalculatorsScreen(),
+            const InvestmentCalculatorsScreen(initialMode: 'sip'),
+          ),
+          tile(
+            Icons.payments_outlined,
+            'I want regular income from my investments',
+            'Explore SWP withdrawals from savings or compare monthly payout options with depletion checks',
+            AppColors.primaryLight,
+            const InvestmentCalculatorsScreen(initialMode: 'swp'),
           ),
           tile(
             Icons.savings_outlined,
@@ -181,6 +189,20 @@ class PlannerHubScreen extends StatelessWidget {
             'See how paying a little extra early lowers total interest and repayment period',
             AppColors.primaryLight,
             const LoanPlannerScreen(),
+          ),
+          tile(
+            Icons.elderly_rounded,
+            'I want to plan for retirement',
+            'Estimate inflation-adjusted monthly retirement expenses, required corpus & monthly savings',
+            AppColors.primary,
+            const GoalsScreen(initialTool: 'retirement'),
+          ),
+          tile(
+            Icons.child_care_rounded,
+            "I want to save for my child's future",
+            'Plan school, college, higher studies or marriage goals with eligible options',
+            AppColors.info,
+            const GoalsScreen(initialTool: 'child'),
           ),
           tile(
             Icons.flag_rounded,
@@ -335,6 +357,11 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const ProductExplainerCard(
+            termKey: 'emi',
+            subtitleOverride:
+                'Understand principal, interest, down payment, tenure & prepayment first',
+          ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -517,29 +544,7 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
                 ),
               ),
             ],
-            if (sched.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              SectionHeader(title: 'Amortisation Schedule (First 12 Months)'),
-              ...sched
-                  .take(12)
-                  .map(
-                    (row) => Card(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      child: ListTile(
-                        dense: true,
-                        title: Text(
-                          'Month ${row['month']}  •  EMI ${AppFormatters.inr(row['emi_paid'] as num?, decimals: false)}',
-                        ),
-                        subtitle: Text(
-                          'Principal: ${AppFormatters.compactInr(row['principal_component'] as num?)} | Interest: ${AppFormatters.compactInr(row['interest_component'] as num?)}',
-                        ),
-                        trailing: Text(
-                          'Bal: ${AppFormatters.compactInr(row['closing_balance'] as num?)}',
-                        ),
-                      ),
-                    ),
-                  ),
-            ],
+            LoanTimelineSection(loanRes: _loanRes!, schedule: sched),
           ],
         ],
       ),
@@ -548,7 +553,9 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
 }
 
 class InvestmentCalculatorsScreen extends StatefulWidget {
-  const InvestmentCalculatorsScreen({super.key});
+  const InvestmentCalculatorsScreen({super.key, this.initialMode = 'sip'});
+
+  final String initialMode;
 
   @override
   State<InvestmentCalculatorsScreen> createState() =>
@@ -557,7 +564,7 @@ class InvestmentCalculatorsScreen extends StatefulWidget {
 
 class _InvestmentCalculatorsScreenState
     extends State<InvestmentCalculatorsScreen> {
-  String _mode = 'sip';
+  late String _mode;
   String _govtScheme = 'ppf';
   final _amtCtrl = TextEditingController(text: '10000');
   final _wdCtrl = TextEditingController(text: '15000');
@@ -568,6 +575,22 @@ class _InvestmentCalculatorsScreenState
   Map<String, dynamic>? _result;
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.initialMode;
+    if (_mode == 'govt') {
+      _rateCtrl.clear();
+    } else if (_mode == 'fd' || _mode == 'rd' || _mode == 'ladder') {
+      _rateCtrl.text = '7.0';
+    } else if (_mode == 'bond') {
+      _rateCtrl.text = '8.0';
+    }
+    if (_mode == 'swp' || _mode == 'stp' || _mode == 'ladder') {
+      _amtCtrl.text = '500000';
+    }
+  }
 
   @override
   void dispose() {
@@ -787,40 +810,41 @@ class _InvestmentCalculatorsScreenState
             ),
           ),
           const SizedBox(height: 12),
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                switch (_mode) {
-                  'fd' =>
-                    'Fixed Deposit (FD): One-time bank deposit earning agreed interest for a fixed period. Early withdrawal may charge a penalty.',
-                  'rd' =>
-                    'Recurring Deposit (RD): Save a fixed amount every month at agreed bank interest. Interest is taxable at your slab.',
-                  'sip' =>
-                    'SIP: Invest a fixed amount regularly in mutual funds. Market-linked returns are estimates, not guaranteed.',
-                  'step_up' =>
-                    'Step-up SIP: Increase your monthly SIP every year as your income grows. Builds more wealth than a flat SIP when affordable.',
-                  'stp' =>
-                    'STP: Move existing money gradually from a lower-risk source fund to a growth fund. Transfers are NOT fresh income.',
-                  'swp' =>
-                    'SWP: Withdraw a regular amount from an invested corpus. Withdrawals can include your original principal and may deplete the fund.',
-                  'lumpsum' =>
-                    'Lump Sum: Invest a one-time amount and compare conservative, moderate, and optimistic non-guaranteed scenarios.',
-                  'ladder' =>
-                    'FD Ladder: Split savings across 1, 2 & 3-year FDs so money matures regularly instead of locking everything at once.',
-                  'bond' =>
-                    'Bond: Lend money for scheduled coupon interest & maturity repayment. Credit, liquidity & interest-rate risks apply.',
-                  _ =>
-                    'Government & Post Office Schemes: Uses versioned official rules (effective dates & limits). Leave rate blank to use the verified official rate.',
-                },
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.35,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
+          ProductExplainerCard(
+            termKey: switch (_mode) {
+              'fd' => 'fd',
+              'rd' => 'rd',
+              'sip' => 'sip',
+              'step_up' => 'step_up_sip',
+              'stp' => 'stp',
+              'swp' => 'swp',
+              'lumpsum' => 'mutual_funds',
+              'ladder' => 'fd',
+              'bond' => 'bonds',
+              'govt' => 'taxation',
+              _ => 'sip',
+            },
+            subtitleOverride: switch (_mode) {
+              'fd' =>
+                'One-time bank deposit earning agreed interest for a fixed period.',
+              'rd' => 'Save a fixed amount monthly at agreed bank interest.',
+              'sip' =>
+                'Regular monthly mutual fund investment (market-linked, not guaranteed).',
+              'step_up' =>
+                'Increase your monthly SIP every year as your income grows.',
+              'stp' =>
+                'Move money gradually between funds — transfers are NOT fresh income.',
+              'swp' =>
+                'Withdraw regularly from an invested corpus (may consume principal).',
+              'lumpsum' =>
+                'One-time investment comparing conservative, moderate & optimistic scenarios.',
+              'ladder' =>
+                'Split savings across 1, 2 & 3-year FDs so funds mature regularly.',
+              'bond' =>
+                'Lend money for scheduled coupon interest & maturity repayment.',
+              _ =>
+                'Uses versioned official rules & verified small-savings rates.',
+            },
           ),
           if (_mode == 'govt') ...[
             DropdownButtonFormField<String>(
@@ -1028,6 +1052,12 @@ class _InvestmentCalculatorsScreenState
                 );
               }),
             ],
+            InvestmentTimelineSection(
+              mode: _mode,
+              result: _result!,
+              tenureMonths: int.tryParse(_tenureCtrl.text.trim()) ?? 60,
+              ratePct: AppValidators.parseFiniteAmount(_rateCtrl.text) ?? 0,
+            ),
             const SizedBox(height: 10),
             const DisclaimerChip(
               text:
@@ -1041,7 +1071,9 @@ class _InvestmentCalculatorsScreenState
 }
 
 class GoalsScreen extends StatefulWidget {
-  const GoalsScreen({super.key});
+  const GoalsScreen({super.key, this.initialTool});
+
+  final String? initialTool;
 
   @override
   State<GoalsScreen> createState() => _GoalsScreenState();
@@ -1056,6 +1088,17 @@ class _GoalsScreenState extends State<GoalsScreen> {
   void initState() {
     super.initState();
     _load();
+    final tool = widget.initialTool;
+    if (tool == 'retirement' || tool == 'child') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (tool == 'retirement') {
+          showRetirementPlannerSheet(context);
+        } else {
+          showChildGoalSheet(context);
+        }
+      });
+    }
   }
 
   Future<void> _load() async {
