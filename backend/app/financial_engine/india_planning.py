@@ -769,6 +769,48 @@ def calculate_retirement_plan(
                 return retirement_age + math.ceil(m / 12)
         return None
 
+    # Exact year-wise accumulation + post-retirement drawdown schedule
+    yearly_timeline: list[dict[str, Any]] = []
+    acc_bal = float(existing_savings)
+    cum_contrib = float(existing_savings)
+    for yr in range(1, yrs_to_ret + 1):
+        yr_contrib = 0.0
+        for _ in range(12):
+            acc_bal = acc_bal * (1.0 + i_pre) + req_monthly
+            yr_contrib += req_monthly
+        cum_contrib += yr_contrib
+        yearly_timeline.append({
+            "year": yr,
+            "age": current_age + yr,
+            "phase": "accumulation",
+            "total_contributions": float(round_inr(cum_contrib)),
+            "annual_withdrawal": 0.0,
+            "ending_balance": float(round_inr(acc_bal)),
+            "monthly_expense": float(round_inr(current_monthly_expenses * ((1.0 + inf) ** yr))),
+        })
+
+    draw_bal = required_corpus
+    draw_w = monthly_exp_at_ret
+    rm_base = (1.0 + post_r) ** (1.0 / 12.0) - 1.0 if post_r != 0 else 0.0
+    im_base = (1.0 + inf) ** (1.0 / 12.0) - 1.0 if inf != 0 else 0.0
+    for yr in range(1, ret_yrs + 1):
+        yr_wd = 0.0
+        for _ in range(12):
+            draw_bal = max(0.0, draw_bal * (1.0 + rm_base))
+            actual_w = min(draw_bal, draw_w)
+            draw_bal -= actual_w
+            yr_wd += actual_w
+            draw_w *= 1.0 + im_base
+        yearly_timeline.append({
+            "year": yrs_to_ret + yr,
+            "age": retirement_age + yr,
+            "phase": "retirement",
+            "total_contributions": float(round_inr(cum_contrib)),
+            "annual_withdrawal": float(round_inr(yr_wd)),
+            "ending_balance": float(round_inr(draw_bal)),
+            "monthly_expense": float(round_inr(draw_w)),
+        })
+
     return {
         "employment_type": employment_type,
         "expected_salary_growth_pct": expected_salary_growth_pct,
@@ -784,6 +826,7 @@ def calculate_retirement_plan(
         "required_monthly_investment": float(round_inr(req_monthly)),
         "base_depletion_age": _depletion_age(post_r),
         "adverse_depletion_age_minus_2pct": _depletion_age(max(-0.20, post_r - 0.02)),
+        "yearly_timeline": yearly_timeline,
         "plain_explanation": (
             f"Based on your current expenses (₹{current_monthly_expenses:,.0f}/month) and "
             f"{expected_inflation_pct:.1f}% inflation, your monthly living expenses may rise to about "
@@ -863,6 +906,22 @@ def calculate_child_goal_plan(
         },
     ]
 
+    # Exact year-wise accumulation schedule for child goal
+    yearly_timeline: list[dict[str, Any]] = []
+    bal = float(existing_savings)
+    cum_contrib = float(existing_savings)
+    for yr in range(1, years + 1):
+        for _ in range(12):
+            bal = bal * (1.0 + i) + req_monthly
+            cum_contrib += req_monthly
+        yearly_timeline.append({
+            "year": yr,
+            "child_age": child_current_age + yr,
+            "total_contributions": float(round_inr(cum_contrib)),
+            "projected_value": float(round_inr(bal)),
+            "inflated_goal_cost": float(round_inr(current_estimated_cost * ((1.0 + inf) ** yr))),
+        })
+
     return {
         "goal_category": goal_category,
         "risk_preference": risk_preference,
@@ -873,5 +932,6 @@ def calculate_child_goal_plan(
         "required_monthly_investment": float(round_inr(req_monthly)),
         "monthly_capacity_shortfall": capacity_shortfall,
         "eligible_options": eligible_options,
+        "yearly_timeline": yearly_timeline,
         "disclaimer": "Education inflation and market returns are estimates, not guaranteed outcomes.",
     }

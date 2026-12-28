@@ -14,6 +14,7 @@ import '../../core/utils/user_data_cache.dart';
 import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import 'financial_education_widgets.dart';
 
 /// 7-step Smart Purchase & Wealth Planner (Core MCA Research Module).
 /// Compares Strategies A–L using real Firestore balances, universal loan products,
@@ -2212,7 +2213,16 @@ class _SmartPurchasePlannerScreenState
               style: FilledButton.styleFrom(minimumSize: const Size(150, 42)),
               onPressed: _explaining ? null : _explainPlan,
               icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-              label: Text(_explaining ? 'Explaining...' : 'Explain with AI'),
+              label: Text(
+                _explaining
+                    ? 'Explaining...'
+                    : AppStrings.t(
+                        context.select<ExperienceController, String>(
+                          (e) => e.languageCode,
+                        ),
+                        'explainWithAi',
+                      ),
+              ),
             ),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(minimumSize: const Size(130, 42)),
@@ -2332,9 +2342,11 @@ class _SmartPurchasePlannerScreenState
         ),
         if (selected != null) ...[
           const SizedBox(height: 16),
+          const ProductExplainerCard(termKey: 'diversification'),
           SectionHeader(title: 'Capital Split: ${selected['strategy_label']}'),
           const SizedBox(height: 8),
           _allocationDonut(selected),
+          CombinedStrategyTimelineSection(strategy: selected),
         ],
         const SizedBox(height: 16),
         const SectionHeader(

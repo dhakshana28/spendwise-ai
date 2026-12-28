@@ -1611,5 +1611,129 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'CombinedStrategyTimelineSection shows year-wise debt, investments, contributions, withdrawals, borrowing cost & net worth in Tamil',
+      (tester) async {
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'ta',
+        );
+        final strat = {
+          'yearly_summary': [
+            {
+              'year': 1,
+              'month': 12,
+              'liquid_balance': 220000.0,
+              'investments': 520000.0,
+              'cumulative_contributions': 500000.0,
+              'cumulative_withdrawals': 60000.0,
+              'cumulative_borrowing_cost': 65000.0,
+              'debt_remaining': 580000.0,
+              'net_worth': 960000.0,
+            },
+            {
+              'year': 2,
+              'month': 24,
+              'liquid_balance': 240000.0,
+              'investments': 550000.0,
+              'cumulative_contributions': 524000.0,
+              'cumulative_withdrawals': 120000.0,
+              'cumulative_borrowing_cost': 115000.0,
+              'debt_remaining': 460000.0,
+              'net_worth': 1030000.0,
+            },
+          ],
+        };
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ExperienceController>.value(
+            value: exp,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: CombinedStrategyTimelineSection(strategy: strat),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('ஆண்டு வாரியான திட்ட மதிப்பீடு'), findsOneWidget);
+        await tester.tap(find.textContaining('ஆண்டு 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('நிலுவைக் கடன்'), findsOneWidget);
+        expect(find.text('முதலீடுகள்'), findsAtLeastNWidgets(1));
+        expect(find.text('பங்களிப்புகள்'), findsOneWidget);
+        expect(find.text('எடுத்த தொகை'), findsOneWidget);
+        expect(find.text('கடன் செலவு'), findsOneWidget);
+        expect(find.text('நிகர மதிப்பு'), findsAtLeastNWidgets(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'ProductExplainerCard renders Tamil glossary translation and GoalTimelineSection renders Retirement/Child charts',
+      (tester) async {
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'ta',
+        );
+        final retRes = {
+          'current_age': 30,
+          'retirement_age': 60,
+          'life_expectancy': 85,
+          'monthly_expense_at_retirement': 120000.0,
+          'required_retirement_corpus': 25000000.0,
+          'required_monthly_investment': 15000.0,
+          'adverse_depletion_age_minus_2pct': 82,
+          'yearly_timeline': [
+            {
+              'year': 1,
+              'age': 31,
+              'phase': 'accumulation',
+              'total_contributions': 380000.0,
+              'annual_withdrawal': 0.0,
+              'ending_balance': 410000.0,
+            },
+            {
+              'year': 31,
+              'age': 61,
+              'phase': 'retirement',
+              'total_contributions': 5600000.0,
+              'annual_withdrawal': 1440000.0,
+              'ending_balance': 24500000.0,
+            },
+          ],
+        };
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ExperienceController>.value(
+            value: exp,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      const ProductExplainerCard(termKey: 'retirement_corpus'),
+                      GoalTimelineSection(kind: 'retirement', result: retRes),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('ஓய்வூதிய நிதி'), findsOneWidget);
+        await tester.tap(find.textContaining('புரிந்துகொள்ளுங்கள்:'));
+        await tester.pumpAndSettle();
+        expect(find.text('இதன் பொருள்'), findsOneWidget);
+        expect(find.text('AI மூலம் விளக்கவும்'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

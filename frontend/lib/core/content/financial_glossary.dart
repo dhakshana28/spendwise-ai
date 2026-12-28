@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../providers/app_providers.dart';
+import 'financial_glossary_ta.dart';
 
 /// Reviewed, offline financial education entry with all 6 beginner-friendly sections.
 class GlossaryTerm {
@@ -457,9 +461,16 @@ class FinancialGlossary {
     ),
   ];
 
-  static GlossaryTerm? byKey(String key) {
+  static GlossaryTerm forLanguage(GlossaryTerm term, String langCode) {
+    if (langCode == 'ta') {
+      return financialGlossaryTa[term.key] ?? term;
+    }
+    return term;
+  }
+
+  static GlossaryTerm? byKey(String key, {String langCode = 'en'}) {
     for (final t in allTerms) {
-      if (t.key == key) return t;
+      if (t.key == key) return forLanguage(t, langCode);
     }
     return null;
   }
@@ -487,10 +498,13 @@ class FinancialInfoButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final term = FinancialGlossary.byKey(termKey);
+    final lang = _safeLang(context);
+    final term = FinancialGlossary.byKey(termKey, langCode: lang);
     if (term == null) return const SizedBox.shrink();
     return IconButton(
-      tooltip: 'What is ${term.title}?',
+      tooltip: lang == 'ta'
+          ? '${term.title} என்றால் என்ன?'
+          : 'What is ${term.title}?',
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -504,7 +518,18 @@ class FinancialInfoButton extends StatelessWidget {
   }
 }
 
+String _safeLang(BuildContext context) {
+  try {
+    return context.select<ExperienceController, String>((e) => e.languageCode);
+  } catch (_) {
+    return 'en';
+  }
+}
+
 Future<void> showGlossarySheet(BuildContext context, GlossaryTerm term) {
+  final lang = _safeLang(context);
+  final localized = FinancialGlossary.forLanguage(term, lang);
+  final isTa = lang == 'ta';
   final scheme = Theme.of(context).colorScheme;
   Widget section(String heading, String body) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
@@ -541,7 +566,7 @@ Future<void> showGlossarySheet(BuildContext context, GlossaryTerm term) {
               children: [
                 Expanded(
                   child: Text(
-                    term.title,
+                    localized.title,
                     style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -554,7 +579,7 @@ Future<void> showGlossarySheet(BuildContext context, GlossaryTerm term) {
               ],
             ),
             Text(
-              term.simpleLabel,
+              localized.simpleLabel,
               style: TextStyle(
                 fontSize: 13,
                 color: scheme.onSurfaceVariant,
@@ -562,15 +587,35 @@ Future<void> showGlossarySheet(BuildContext context, GlossaryTerm term) {
               ),
             ),
             const Divider(height: 22),
-            section('1. What it means', term.whatItMeans),
-            section('2. How it works', term.howItWorks),
-            section('3. Simple example (illustrative)', term.example),
-            section('4. Key benefits', term.benefits),
-            section('5. Important risks', term.risks),
-            section('6. When it may be useful', term.whenUseful),
-            if (term.source != null)
+            section(
+              isTa ? '1. இதன் பொருள்' : '1. What it means',
+              localized.whatItMeans,
+            ),
+            section(
+              isTa ? '2. செயல்படும் விதம்' : '2. How it works',
+              localized.howItWorks,
+            ),
+            section(
+              isTa
+                  ? '3. எளிய எடுத்துக்காட்டு'
+                  : '3. Simple example (illustrative)',
+              localized.example,
+            ),
+            section(
+              isTa ? '4. முக்கிய நன்மைகள்' : '4. Key benefits',
+              localized.benefits,
+            ),
+            section(
+              isTa ? '5. முக்கிய அபாயங்கள்' : '5. Important risks',
+              localized.risks,
+            ),
+            section(
+              isTa ? '6. எப்போது பயனுள்ளது' : '6. When it may be useful',
+              localized.whenUseful,
+            ),
+            if (localized.source != null)
               Text(
-                'Reference: ${term.source}',
+                '${isTa ? "ஆதாரம்" : "Reference"}: ${localized.source}',
                 style: TextStyle(
                   fontSize: 11.5,
                   color: scheme.onSurfaceVariant,

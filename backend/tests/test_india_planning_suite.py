@@ -316,3 +316,68 @@ def test_retirement_explanation_child_eligibility_and_tanglish_routing():
     assert isinstance(_UNAVAILABLE_MODELS, set)
 
 
+def test_exact_year_wise_timelines_match_terminal_engine_outputs():
+    from app.financial_engine.india_planning import calculate_child_goal_plan, calculate_retirement_plan
+    from app.purchase_planner.cashflow_simulator import AllocationPlan, SimulationInputs, simulate_plan
+
+    # 1. Combined loan + investment strategy yearly_summary invariants
+    inp = SimulationInputs(
+        purchase_price=1_000_000,
+        available_capital=1_000_000,
+        monthly_income=100_000,
+        essential_expenses=35_000,
+        discretionary_expenses=10_000,
+        emergency_reserve_required=200_000,
+        horizon_months=60,
+        loan_annual_rate_pct=9.2,
+    )
+    plan = AllocationPlan(
+        strategy_key="C_test",
+        strategy_label="Loan + SWP + SIP",
+        description="Test combined plan",
+        down_payment=300_000,
+        emergency_reserve=200_000,
+        swp_initial=300_000,
+        lump_sum_initial=200_000,
+        sip_monthly=2_000,
+        risk_level="medium",
+    )
+    sim = simulate_plan(inp, plan, include_monthly=False)
+    ys = sim["yearly_summary"]
+    assert len(ys) == 5
+    last = ys[-1]
+    assert last["year"] == 5
+    assert last["cumulative_contributions"] == sim["investment_summary"]["total_contributions"]
+    assert last["cumulative_withdrawals"] == sim["investment_summary"]["total_swp_withdrawn"]
+    assert last["cumulative_borrowing_cost"] == sim["loan_summary"]["total_borrowing_cost"]
+    assert last["debt_remaining"] == sim["loan_summary"]["outstanding_debt_at_horizon"]
+
+    # 2. Retirement yearly_timeline matches required corpus at retirement age
+    ret = calculate_retirement_plan(
+        current_age=30,
+        retirement_age=60,
+        life_expectancy=85,
+        current_monthly_expenses=40_000,
+        existing_savings=200_000,
+    )
+    yt = ret["yearly_timeline"]
+    assert len(yt) == (60 - 30) + (85 - 60)
+    at_ret = [r for r in yt if r["age"] == 60][0]
+    assert at_ret["phase"] == "accumulation"
+    assert abs(at_ret["ending_balance"] - ret["required_retirement_corpus"]) <= 50.0
+    assert yt[-1]["phase"] == "retirement"
+
+    # 3. Child goal yearly_timeline matches inflation-adjusted cost at goal age
+    child = calculate_child_goal_plan(
+        child_current_age=5,
+        goal_target_age=18,
+        current_estimated_cost=1_500_000,
+        existing_savings=100_000,
+    )
+    ct = child["yearly_timeline"]
+    assert len(ct) == 13
+    assert ct[-1]["child_age"] == 18
+    assert abs(ct[-1]["projected_value"] - child["inflation_adjusted_cost"]) <= 10.0
+
+
+

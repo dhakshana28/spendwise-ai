@@ -463,11 +463,23 @@ def simulate_plan(
             })
 
         if m % 12 == 0 or m == horizon:
+            cum_contrib = (
+                fd_cost_basis
+                + lump_cost_basis
+                + sip_cost_basis
+                + rd_cost_basis
+                + max(0.0, plan.swp_initial)
+            )
             yearly_summary.append({
                 "year": (m - 1) // 12 + 1,
                 "month": m,
                 "liquid_balance": round(total_liquid, 2),
                 "investments": round(inv_gross, 2),
+                "cumulative_contributions": round(cum_contrib, 2),
+                "cumulative_withdrawals": round(total_swp_withdrawn, 2),
+                "cumulative_borrowing_cost": round(
+                    total_loan_interest + total_prepay_penalty + upfront_fees, 2
+                ),
                 "debt_remaining": round(debt_remaining, 2),
                 "asset_value": round(asset_value, 2),
                 "net_worth": round(nw, 2),

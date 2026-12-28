@@ -5,8 +5,10 @@ import '../../core/content/financial_glossary.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/validators/validators.dart';
+import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import 'financial_education_widgets.dart';
 
 /// Integrated bottom sheets invoked from existing Accounts, Loan Planner, and Goals screens.
 /// Keeps the 5-tab app structure clean without adding standalone modules or extra routes.
@@ -1076,20 +1078,23 @@ class _RetirementSheetState extends State<_RetirementSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = _safeSheetLang(context);
     return _sheetFrame(
       context,
-      title: 'Retirement Planner',
+      title: AppStrings.t(lang, 'retirementBtn'),
       termKey: 'retirement_corpus',
       children: [
-        const Text(
-          'Estimates how much money you may need to cover living expenses after you stop working, adjusted for rising prices (inflation). Prefills from your Financial Profile when available.',
-          style: TextStyle(fontSize: 12.5),
-        ),
-        const SizedBox(height: 8),
+        const ProductExplainerCard(termKey: 'retirement_corpus'),
         SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'salaried', label: Text('Salaried')),
-            ButtonSegment(value: 'self_employed', label: Text('Self-Employed')),
+          segments: [
+            ButtonSegment(
+              value: 'salaried',
+              label: Text(AppStrings.t(lang, 'retSalaried')),
+            ),
+            ButtonSegment(
+              value: 'self_employed',
+              label: Text(AppStrings.t(lang, 'retSelfEmployed')),
+            ),
           ],
           selected: {_empType},
           onSelectionChanged: (s) => setState(() => _empType = s.first),
@@ -1101,7 +1106,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               child: TextField(
                 controller: _ageCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Age'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retAge'),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1109,7 +1116,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               child: TextField(
                 controller: _retCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Retire Age'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retRetireAge'),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1117,7 +1126,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               child: TextField(
                 controller: _lifeCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Life Exp.'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retLifeExp'),
+                ),
               ),
             ),
           ],
@@ -1126,8 +1137,8 @@ class _RetirementSheetState extends State<_RetirementSheet> {
         TextField(
           controller: _expCtrl,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Monthly Expenses Today',
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'retExpToday'),
             prefixText: '₹ ',
           ),
         ),
@@ -1135,8 +1146,8 @@ class _RetirementSheetState extends State<_RetirementSheet> {
         TextField(
           controller: _savCtrl,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Existing Retirement Savings',
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'retExistingSav'),
             prefixText: '₹ ',
           ),
         ),
@@ -1149,7 +1160,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(labelText: 'Inflation %'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retInflation'),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1159,7 +1172,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(labelText: 'Pre-Ret %'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retPreRet'),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1169,7 +1184,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(labelText: 'Post-Ret %'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retPostRet'),
+                ),
               ),
             ),
           ],
@@ -1181,8 +1198,8 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               child: TextField(
                 controller: _pensionCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Expected Pension / mo',
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retPension'),
                   prefixText: '₹ ',
                 ),
               ),
@@ -1194,7 +1211,9 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(labelText: 'Income Growth %'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'retIncomeGrowth'),
+                ),
               ),
             ),
           ],
@@ -1202,7 +1221,7 @@ class _RetirementSheetState extends State<_RetirementSheet> {
         const SizedBox(height: 12),
         FilledButton(
           onPressed: _busy ? null : _calc,
-          child: Text(_busy ? 'Calculating...' : 'Calculate Retirement Plan'),
+          child: Text(_busy ? '...' : AppStrings.t(lang, 'retCalcBtn')),
         ),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -1228,7 +1247,7 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                     ),
                   _kvRow(
                     context,
-                    'Monthly expense at retirement',
+                    AppStrings.t(lang, 'retMonthExpAtRet'),
                     AppFormatters.inr(
                       _res!['monthly_expense_at_retirement'] as num?,
                       decimals: false,
@@ -1236,7 +1255,7 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                   ),
                   _kvRow(
                     context,
-                    'Savings needed at retirement',
+                    AppStrings.t(lang, 'retCorpusNeeded'),
                     AppFormatters.compactInr(
                       _res!['required_retirement_corpus'] as num?,
                     ),
@@ -1244,7 +1263,7 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                   ),
                   _kvRow(
                     context,
-                    'Required monthly investment',
+                    AppStrings.t(lang, 'retReqMonthly'),
                     AppFormatters.inr(
                       _res!['required_monthly_investment'] as num?,
                       decimals: false,
@@ -1253,10 +1272,10 @@ class _RetirementSheetState extends State<_RetirementSheet> {
                   ),
                   _kvRow(
                     context,
-                    'Money runs out (-2% return)',
+                    AppStrings.t(lang, 'retDepletionStress'),
                     _res!['adverse_depletion_age_minus_2pct'] != null
-                        ? 'Age ${_res!['adverse_depletion_age_minus_2pct']}'
-                        : 'Lasts full plan',
+                        ? '${lang == 'ta' ? "வயது" : "Age"} ${_res!['adverse_depletion_age_minus_2pct']}'
+                        : AppStrings.t(lang, 'retLastsFull'),
                     color: _res!['adverse_depletion_age_minus_2pct'] != null
                         ? AppColors.warning
                         : AppColors.income,
@@ -1265,9 +1284,18 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               ),
             ),
           ),
+          GoalTimelineSection(kind: 'retirement', result: _res!),
         ],
       ],
     );
+  }
+}
+
+String _safeSheetLang(BuildContext context) {
+  try {
+    return context.select<ExperienceController, String>((e) => e.languageCode);
+  } catch (_) {
+    return 'en';
   }
 }
 
@@ -1357,15 +1385,19 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = _safeSheetLang(context);
     return _sheetFrame(
       context,
-      title: 'Child Future & Education Plan',
+      title: AppStrings.t(lang, 'childGoalBtn'),
       termKey: 'inflation',
       children: [
+        const ProductExplainerCard(termKey: 'inflation'),
         DropdownButtonFormField<String>(
           isExpanded: true,
           initialValue: _goalCategory,
-          decoration: const InputDecoration(labelText: 'Goal Type'),
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'childGoalType'),
+          ),
           items: const [
             DropdownMenuItem(
               value: 'school_education',
@@ -1391,7 +1423,9 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
         DropdownButtonFormField<String>(
           isExpanded: true,
           initialValue: _riskPref,
-          decoration: const InputDecoration(labelText: 'Risk Comfort'),
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'childRiskComfort'),
+          ),
           items: const [
             DropdownMenuItem(
               value: 'conservative',
@@ -1415,7 +1449,9 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
               child: TextField(
                 controller: _ageCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Child Age'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'childAge'),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1423,7 +1459,9 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
               child: TextField(
                 controller: _targetAgeCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Goal Age'),
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'childTargetAge'),
+                ),
               ),
             ),
           ],
@@ -1432,8 +1470,8 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
         TextField(
           controller: _costCtrl,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Cost in Today\'s Rupees',
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'childCostToday'),
             prefixText: '₹ ',
           ),
         ),
@@ -1441,8 +1479,8 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
         TextField(
           controller: _savCtrl,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Saved So Far',
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'childSavedSoFar'),
             prefixText: '₹ ',
           ),
         ),
@@ -1455,8 +1493,8 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(
-                  labelText: 'Education Infl. %',
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'childInfl'),
                 ),
               ),
             ),
@@ -1467,8 +1505,8 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(
-                  labelText: 'Expected Return %',
+                decoration: InputDecoration(
+                  labelText: AppStrings.t(lang, 'childReturn'),
                 ),
               ),
             ),
@@ -1478,15 +1516,15 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
         TextField(
           controller: _capCtrl,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Monthly You Can Spare (Optional)',
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'childMonthlySpare'),
             prefixText: '₹ ',
           ),
         ),
         const SizedBox(height: 12),
         FilledButton(
           onPressed: _busy ? null : _calc,
-          child: Text(_busy ? 'Calculating...' : 'Plan Child Goal'),
+          child: Text(_busy ? '...' : AppStrings.t(lang, 'childCalcBtn')),
         ),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -1504,12 +1542,12 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                 children: [
                   _kvRow(
                     context,
-                    'Years remaining',
+                    AppStrings.t(lang, 'childYearsLeft'),
                     '${_res!['years_remaining']} yrs',
                   ),
                   _kvRow(
                     context,
-                    'Future inflation-adjusted cost',
+                    AppStrings.t(lang, 'childFutureCost'),
                     AppFormatters.compactInr(
                       _res!['inflation_adjusted_cost'] as num?,
                     ),
@@ -1517,7 +1555,7 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                   ),
                   _kvRow(
                     context,
-                    'Monthly investment needed',
+                    AppStrings.t(lang, 'childReqMonthly'),
                     AppFormatters.inr(
                       _res!['required_monthly_investment'] as num?,
                       decimals: false,
@@ -1527,7 +1565,7 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                   if (((_res!['monthly_capacity_shortfall'] as num?) ?? 0) > 0)
                     _kvRow(
                       context,
-                      'Monthly shortfall',
+                      AppStrings.t(lang, 'childShortfall'),
                       AppFormatters.inr(
                         _res!['monthly_capacity_shortfall'] as num?,
                         decimals: false,
@@ -1536,11 +1574,11 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                     ),
                   if (_res!['eligible_options'] is List) ...[
                     const Divider(height: 16),
-                    const Align(
+                    Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'Eligible vs Unsuitable Options',
-                        style: TextStyle(
+                        AppStrings.t(lang, 'childOptionsHeading'),
+                        style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13,
                         ),
@@ -1581,6 +1619,7 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
               ),
             ),
           ),
+          GoalTimelineSection(kind: 'child', result: _res!),
         ],
       ],
     );
