@@ -1328,6 +1328,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Verified Calculation Mode'), findsOneWidget);
         expect(find.textContaining('temporarily unavailable'), findsOneWidget);
+        expect(find.byTooltip('Copy response'), findsOneWidget);
 
         // Outage shows AI Service Unavailable + Retry button
         shouldFail = true;

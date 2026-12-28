@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/app_providers.dart';
+import '../../shared/widgets/common_widgets.dart';
+import '../planner/planner_hub_screen.dart';
+import '../planner/smart_purchase_planner_screen.dart';
 
 class AiAssistantScreen extends StatefulWidget {
   const AiAssistantScreen({super.key});
@@ -24,14 +28,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   static const int _maxMessageLength = 2000;
 
   static const _prompts = [
-    'Can I afford a car?',
-    'How much should I save every month?',
-    'What is the difference between FD and SIP?',
-    'How does SWP work?',
-    'Should I compare loan prepayment and investing?',
-    'How much emergency money should I keep?',
-    'Explain my financial plan.',
-    'Why is my financial health score low?',
+    'I have 10 lakh rupees. Can I buy a car using a loan?',
+    'How much SIP can I afford with my monthly salary?',
+    'How much money do I need for retirement?',
+    'Explain the difference between SIP, STP and SWP.',
+    'How much should I save for my child\'s education?',
+    'How much of my bank deposits is covered under DICGC?',
+    'Enaku 5 lakh iruku, enna financial options iruku?',
+    'Ennoda monthly expense base panni loan afford panna mudiyuma?',
   ];
 
   @override
@@ -86,13 +90,39 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     });
   }
 
-  void _clearConversation() {
+  Future<void> _clearConversation() async {
+    final ok = await confirmDestructiveAction(
+      context,
+      title: 'Clear Chat',
+      message: 'Remove all messages from this conversation?',
+      confirmLabel: 'Clear',
+    );
+    if (!ok || !mounted) return;
     _reqSeq++;
     setState(() {
       _messages.clear();
       _conversationId = null;
       _sending = false;
     });
+  }
+
+  void _openSuggestedPlanner(String label) {
+    final low = label.toLowerCase();
+    Widget? dest;
+    if (low.contains('smart purchase')) {
+      dest = const SmartPurchasePlannerScreen();
+    } else if (low.contains('investment')) {
+      dest = const InvestmentCalculatorsScreen();
+    } else if (low.contains('loan planner') || low.contains('credit card')) {
+      dest = const LoanPlannerScreen();
+    } else if (low.contains('goal') ||
+        low.contains('retirement') ||
+        low.contains('child')) {
+      dest = const GoalsScreen();
+    }
+    if (dest != null) {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => dest!));
+    }
   }
 
   Future<void> _send([String? preset]) async {
@@ -138,6 +168,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           'text': res['reply'].toString(),
           'mode': res['mode'],
           'warning': res['warning'],
+          'suggested_screen': res['suggested_screen'],
         });
         _sending = false;
       });
@@ -404,8 +435,10 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                               ],
                               if (modeLabel != null) ...[
                                 const SizedBox(height: 8),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Container(
                                       padding: const EdgeInsets.symmetric(
@@ -427,8 +460,49 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                         ),
                                       ),
                                     ),
-                                    if (retryPrompt != null) ...[
-                                      const SizedBox(width: 8),
+                                    IconButton(
+                                      tooltip: 'Copy response',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 30,
+                                        minHeight: 30,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(
+                                        Icons.copy_rounded,
+                                        size: 15,
+                                      ),
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(
+                                            text: m['text'].toString(),
+                                          ),
+                                        );
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Response copied.'),
+                                            duration: Duration(seconds: 1),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    if (m['suggested_screen'] != null &&
+                                        !m['suggested_screen']
+                                            .toString()
+                                            .startsWith('Accounts'))
+                                      ActionChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: Text(
+                                          'Open ${m['suggested_screen'].toString().split('→').last.trim()}',
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                        onPressed: () => _openSuggestedPlanner(
+                                          m['suggested_screen'].toString(),
+                                        ),
+                                      ),
+                                    if (retryPrompt != null)
                                       TextButton(
                                         style: TextButton.styleFrom(
                                           visualDensity: VisualDensity.compact,
@@ -441,7 +515,6 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                             : () => _send(retryPrompt),
                                         child: const Text('Retry'),
                                       ),
-                                    ],
                                   ],
                                 ),
                               ],

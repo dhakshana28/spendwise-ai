@@ -786,7 +786,42 @@ class _InvestmentCalculatorsScreenState
               }),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          Card(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                switch (_mode) {
+                  'fd' =>
+                    'Fixed Deposit (FD): One-time bank deposit earning agreed interest for a fixed period. Early withdrawal may charge a penalty.',
+                  'rd' =>
+                    'Recurring Deposit (RD): Save a fixed amount every month at agreed bank interest. Interest is taxable at your slab.',
+                  'sip' =>
+                    'SIP: Invest a fixed amount regularly in mutual funds. Market-linked returns are estimates, not guaranteed.',
+                  'step_up' =>
+                    'Step-up SIP: Increase your monthly SIP every year as your income grows. Builds more wealth than a flat SIP when affordable.',
+                  'stp' =>
+                    'STP: Move existing money gradually from a lower-risk source fund to a growth fund. Transfers are NOT fresh income.',
+                  'swp' =>
+                    'SWP: Withdraw a regular amount from an invested corpus. Withdrawals can include your original principal and may deplete the fund.',
+                  'lumpsum' =>
+                    'Lump Sum: Invest a one-time amount and compare conservative, moderate, and optimistic non-guaranteed scenarios.',
+                  'ladder' =>
+                    'FD Ladder: Split savings across 1, 2 & 3-year FDs so money matures regularly instead of locking everything at once.',
+                  'bond' =>
+                    'Bond: Lend money for scheduled coupon interest & maturity repayment. Credit, liquidity & interest-rate risks apply.',
+                  _ =>
+                    'Government & Post Office Schemes: Uses versioned official rules (effective dates & limits). Leave rate blank to use the verified official rate.',
+                },
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.35,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
           if (_mode == 'govt') ...[
             DropdownButtonFormField<String>(
               isExpanded: true,

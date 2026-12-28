@@ -717,8 +717,10 @@ def calculate_retirement_plan(
     pre_retirement_return_pct: float = 10.0,
     post_retirement_return_pct: float = 7.0,
     monthly_pension_today: float = 0.0,
+    employment_type: str = "salaried",
+    expected_salary_growth_pct: float = 0.0,
 ) -> dict[str, Any]:
-    """Calculate inflation-adjusted retirement corpus, monthly SIP & depletion sustainability."""
+    """Calculate inflation-adjusted retirement corpus, monthly SIP, simple explanation & depletion."""
     if retirement_age <= current_age:
         raise ValueError("Retirement age must be greater than current age.")
     if life_expectancy <= retirement_age:
@@ -768,6 +770,8 @@ def calculate_retirement_plan(
         return None
 
     return {
+        "employment_type": employment_type,
+        "expected_salary_growth_pct": expected_salary_growth_pct,
         "current_age": current_age,
         "retirement_age": retirement_age,
         "life_expectancy": life_expectancy,
@@ -780,6 +784,12 @@ def calculate_retirement_plan(
         "required_monthly_investment": float(round_inr(req_monthly)),
         "base_depletion_age": _depletion_age(post_r),
         "adverse_depletion_age_minus_2pct": _depletion_age(max(-0.20, post_r - 0.02)),
+        "plain_explanation": (
+            f"Based on your current expenses (₹{current_monthly_expenses:,.0f}/month) and "
+            f"{expected_inflation_pct:.1f}% inflation, your monthly living expenses may rise to about "
+            f"₹{monthly_exp_at_ret:,.0f}/month by age {retirement_age}. You may need a corpus near "
+            f"₹{required_corpus:,.0f}, requiring about ₹{req_monthly:,.0f}/month from today."
+        ),
         "disclaimer": "Retirement projections depend heavily on inflation, longevity, and market returns (not guaranteed).",
     }
 
@@ -792,8 +802,10 @@ def calculate_child_goal_plan(
     expected_inflation_pct: float = 8.0,
     expected_return_pct: float = 10.0,
     monthly_capacity: float | None = None,
+    goal_category: str = "college_education",
+    risk_preference: str = "moderate",
 ) -> dict[str, Any]:
-    """Inflation-adjusted child education / future goal plan."""
+    """Inflation-adjusted child future / education goal plan with eligible option comparison."""
     if goal_target_age <= child_current_age:
         raise ValueError("Goal target age must be greater than child's current age.")
     years = goal_target_age - child_current_age
@@ -810,12 +822,56 @@ def calculate_child_goal_plan(
     if monthly_capacity is not None:
         capacity_shortfall = float(round_inr(max(0.0, req_monthly - monthly_capacity)))
 
+    ssy_eligible = child_current_age < 10
+    eligible_options = [
+        {
+            "option": "Fixed Deposit (FD)",
+            "eligible": True,
+            "reason": "Flexible tenure matches short or long goal dates; lower inflation-beating potential over 10+ years.",
+        },
+        {
+            "option": "Recurring Deposit (RD)",
+            "eligible": True,
+            "reason": "Predictable monthly savings for 1–10 year goals; interest taxed at slab.",
+        },
+        {
+            "option": "Equity Mutual Fund SIP",
+            "eligible": years >= 5 and risk_preference != "conservative",
+            "reason": (
+                "Strong long-term growth potential for 5+ year horizons (market-linked, not guaranteed)."
+                if years >= 5 and risk_preference != "conservative"
+                else "Unsuitable for short (<5 yr) or conservative goals due to market volatility."
+            ),
+        },
+        {
+            "option": "PPF (Public Provident Fund)",
+            "eligible": years >= 15,
+            "reason": (
+                "15-year lock-in fits distant goals with tax-free compounding under Old Regime."
+                if years >= 15
+                else f"Ineligible for exact {years}-year maturity due to 15-year lock-in."
+            ),
+        },
+        {
+            "option": "Sukanya Samriddhi Yojana (SSY)",
+            "eligible": ssy_eligible and years >= 8,
+            "reason": (
+                "Eligible if opened for a girl child below age 10 (education withdrawal up to 50% at age 18)."
+                if ssy_eligible and years >= 8
+                else "Only available when opening for a girl child below age 10 for long-term goals."
+            ),
+        },
+    ]
+
     return {
+        "goal_category": goal_category,
+        "risk_preference": risk_preference,
         "years_remaining": years,
         "inflation_adjusted_cost": float(round_inr(future_cost)),
         "projected_existing_savings": float(round_inr(fv_existing)),
         "funding_gap": float(round_inr(gap)),
         "required_monthly_investment": float(round_inr(req_monthly)),
         "monthly_capacity_shortfall": capacity_shortfall,
+        "eligible_options": eligible_options,
         "disclaimer": "Education inflation and market returns are estimates, not guaranteed outcomes.",
     }

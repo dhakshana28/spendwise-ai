@@ -282,3 +282,37 @@ def test_purchase_optimizer_includes_step_up_sip_and_stp():
     assert "J_fd_ladder" in keys
     assert "C_loan_swp" in keys
 
+
+def test_retirement_explanation_child_eligibility_and_tanglish_routing():
+    from app.ai_assistant.assistant import _UNAVAILABLE_MODELS
+    from app.financial_engine.india_planning import calculate_child_goal_plan, calculate_retirement_plan
+
+    ret = calculate_retirement_plan(
+        current_age=30,
+        retirement_age=60,
+        life_expectancy=85,
+        current_monthly_expenses=40000,
+        employment_type="self_employed",
+        expected_salary_growth_pct=8.0,
+    )
+    assert "monthly living expenses" in ret["plain_explanation"]
+    assert ret["employment_type"] == "self_employed"
+
+    child_short = calculate_child_goal_plan(
+        child_current_age=14,
+        goal_target_age=18,
+        current_estimated_cost=800000,
+        goal_category="college_education",
+        risk_preference="conservative",
+    )
+    opts = {o["option"]: o["eligible"] for o in child_short["eligible_options"]}
+    assert opts["Fixed Deposit (FD)"] is True
+    assert opts["PPF (Public Provident Fund)"] is False  # 15-yr lock-in > 4 yrs
+    assert opts["Sukanya Samriddhi Yojana (SSY)"] is False  # child age >= 10
+    assert opts["Equity Mutual Fund SIP"] is False  # <5 yrs & conservative
+
+    f_tanglish = compute_verified_facts("Enaku 5 lakh iruku, enna financial options iruku?", {"liquid_funds": 500000})
+    assert f_tanglish.get("suggested_screen") == "Planner → Investment Calculators"
+    assert isinstance(_UNAVAILABLE_MODELS, set)
+
+

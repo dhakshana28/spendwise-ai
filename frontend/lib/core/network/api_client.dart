@@ -47,7 +47,7 @@ class ApiClient {
   String _baseUrl;
   final Map<String, Future<dynamic>> _inFlightGets = {};
 
-  static const Duration _requestTimeout = Duration(seconds: 35);
+  static const Duration _requestTimeout = Duration(seconds: 45);
   static const int _maxColdStartRetries = 2;
 
   String get currentBaseUrl => _baseUrl;

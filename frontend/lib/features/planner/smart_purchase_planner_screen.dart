@@ -1130,6 +1130,60 @@ class _SmartPurchasePlannerScreenState
                   ),
                 ),
               ),
+            if (snap != null) ...[
+              const SizedBox(height: 8),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Monthly Cash Flow Summary (Source: Your Records)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _kv(
+                        'Monthly Income',
+                        AppFormatters.inr(
+                          snap['monthly_income'] as num?,
+                          decimals: false,
+                        ),
+                      ),
+                      _kv(
+                        '− Monthly Expenses (excl. EMIs)',
+                        AppFormatters.inr(
+                          snap['monthly_expenses'] as num?,
+                          decimals: false,
+                        ),
+                      ),
+                      _kv(
+                        '− Existing EMI Commitments',
+                        AppFormatters.inr(
+                          snap['upcoming_emi_total'] as num?,
+                          decimals: false,
+                        ),
+                      ),
+                      const Divider(height: 10),
+                      _kv(
+                        '= Available Monthly Surplus',
+                        AppFormatters.inr(
+                          (((snap['monthly_income'] as num?) ?? 0).toDouble() -
+                              ((snap['monthly_expenses'] as num?) ?? 0)
+                                  .toDouble() -
+                              ((snap['upcoming_emi_total'] as num?) ?? 0)
+                                  .toDouble()),
+                          decimals: false,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             if (_userAccounts.isNotEmpty) ...[
               const Text(

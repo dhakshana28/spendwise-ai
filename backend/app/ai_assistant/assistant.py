@@ -28,6 +28,9 @@ from app.utils.money import format_inr, paise_to_float
 
 logger = logging.getLogger(__name__)
 
+# Caches models confirmed retired/404 in this process so we never waste latency re-hitting them.
+_UNAVAILABLE_MODELS: set[str] = set()
+
 
 def _mask_sensitive_numbers(text: str) -> str:
     """Mask long digit sequences that could resemble bank account/card numbers or OTPs."""
@@ -229,9 +232,9 @@ def compute_verified_facts(
                 "affordability": aff,
             }
 
-    # Execute REAL backend calculation engines (never just routing hints!)
+    # Execute REAL backend calculation engines (English, Tamil & Tanglish keywords)
     suggested_screen: str | None = None
-    if any(k in low for k in ("deposit insurance", "dicgc", "5 lakh cover", "insured bank")):
+    if any(k in low for k in ("deposit insurance", "dicgc", "5 lakh cover", "insured bank", "kaapeedu")):
         suggested_screen = "Accounts → Deposit Insurance (DICGC)"
         if accounts is not None:
             facts["dicgc_analysis"] = analyze_dicgc_exposure(accounts=accounts, assets=assets or [])
@@ -293,7 +296,7 @@ def compute_verified_facts(
                 "No credit card debt is recorded yet. Paying only the 5% minimum due on 36%–42%+ APR cards "
                 "can trap balances for years — open Credit Card Payoff to simulate any card balance."
             )
-    elif any(k in low for k in ("retirement", "retire", "pension", "corpus for old age")):
+    elif any(k in low for k in ("retirement", "retire", "pension", "corpus for old age", "oivoodhiyam")):
         suggested_screen = "Planner → Goals → Retirement Planner"
         age = profile_est.get("age")
         if age and int(age) >= 18 and int(age) < 60 and eff_expenses > 0:
@@ -330,13 +333,13 @@ def compute_verified_facts(
                 destination_annual_return=11.0,
                 tenure_months=12,
             )
-    elif any(k in low for k in ("child", "education goal", "sukanya", "ssy", "college fund")):
+    elif any(k in low for k in ("child", "education goal", "sukanya", "ssy", "college fund", "kulandhai", "padipu")):
         suggested_screen = "Planner → Goals → Child Future Planner"
-    elif any(k in low for k in ("ladder", "bond", "ppf", "nsc", "kvp", "scss", "pomis")):
+    elif any(k in low for k in ("ladder", "bond", "ppf", "nsc", "kvp", "scss", "pomis", "sip", "fd", "rd", "swp", "options iruku")):
         suggested_screen = "Planner → Investment Calculators"
     elif any(k in low for k in ("flat rate", "reducing balance", "compare loan")):
         suggested_screen = "Planner → Loan Planner → Flat vs Reducing"
-    elif any(k in low for k in ("car", "home", "house", "buy", "purchase", "prepay")):
+    elif any(k in low for k in ("car", "home", "house", "buy", "purchase", "prepay", "kadan", "afford panna", "loan afford")):
         suggested_screen = "Planner → Smart Purchase & Wealth Planner"
 
     if suggested_screen:
@@ -518,7 +521,7 @@ def generate_assistant_reply(
             "4. Never guarantee investment returns or loan approval.\n"
             "5. Never claim to execute real bank transactions, change balances, or delete records.\n"
             "6. Format INR numbers strictly with Indian commas (1 lakh = ₹1,00,000; 10 lakh = ₹10,00,000).\n"
-            "7. If USER_QUESTION is written in Tamil, reply in clear, natural Tamil while keeping INR figures and common abbreviations (EMI, FD, RD, SIP, SWP, APR).\n"
+            "7. If USER_QUESTION is written in Tamil or Tanglish (Tamil in English letters), reply clearly in easy Tamil/Tanglish while keeping INR figures and common abbreviations (EMI, FD, RD, SIP, STP, SWP, APR).\n"
             "8. Keep explanations concise, structured, and easy to act on."
         )
         # Include recent sanitized turns for follow-up continuity (strictly same user/conversation).
@@ -543,8 +546,10 @@ def generate_assistant_reply(
 
         candidate_models: list[str] = []
         for m in (settings.gemini_model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
-            if m and m not in candidate_models:
+            if m and m not in candidate_models and m not in _UNAVAILABLE_MODELS:
                 candidate_models.append(m)
+        if not candidate_models:
+            candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
 
         payload = {
             "system_instruction": {"parts": [{"text": system_instruction}]},
@@ -553,9 +558,10 @@ def generate_assistant_reply(
         }
         headers = {"x-goog-api-key": settings.gemini_api_key}
         data: dict[str, Any] | None = None
-        used_model = settings.gemini_model
+        used_model = candidate_models[0]
         last_exc: Exception | None = None
-        with httpx.Client(timeout=settings.gemini_timeout_seconds) as client:
+        per_model_timeout = min(12.0, float(settings.gemini_timeout_seconds))
+        with httpx.Client(timeout=per_model_timeout) as client:
             for model_name in candidate_models:
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -563,6 +569,8 @@ def generate_assistant_reply(
                 )
                 try:
                     res = client.post(url, headers=headers, json=payload)
+                    if res.status_code == 404:
+                        _UNAVAILABLE_MODELS.add(model_name)
                     if res.status_code in {404, 429, 503} and model_name != candidate_models[-1]:
                         logger.warning(
                             "Gemini model '%s' returned HTTP %s; trying next supported model.",
@@ -576,6 +584,8 @@ def generate_assistant_reply(
                     break
                 except httpx.HTTPStatusError as http_exc:
                     last_exc = http_exc
+                    if http_exc.response.status_code == 404:
+                        _UNAVAILABLE_MODELS.add(model_name)
                     if http_exc.response.status_code in {404, 429, 503} and model_name != candidate_models[-1]:
                         continue
                     raise
@@ -591,6 +601,7 @@ def generate_assistant_reply(
             "mode": "gemini",
             "model": used_model,
             "context_shared": use_context,
+            "suggested_screen": facts.get("suggested_screen"),
             "verified_facts": prompt_facts,
             "warning": None,
         }
@@ -604,6 +615,7 @@ def generate_assistant_reply(
             "mode": "deterministic_fallback",
             "model": None,
             "context_shared": use_context,
+            "suggested_screen": facts.get("suggested_screen"),
             "verified_facts": facts if use_context else {
                 k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error"}
             },

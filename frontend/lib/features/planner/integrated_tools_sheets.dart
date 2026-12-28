@@ -966,9 +966,33 @@ class _RetirementSheetState extends State<_RetirementSheet> {
   final _infCtrl = TextEditingController(text: '6.0');
   final _preCtrl = TextEditingController(text: '10.0');
   final _postCtrl = TextEditingController(text: '7.0');
+  final _pensionCtrl = TextEditingController(text: '0');
+  final _salGrowthCtrl = TextEditingController(text: '6.0');
+  String _empType = 'salaried';
   Map<String, dynamic>? _res;
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _prefillFromProfile();
+  }
+
+  Future<void> _prefillFromProfile() async {
+    try {
+      final res = await context.read<AuthController>().api.get('/profile');
+      if (res is Map && mounted) {
+        setState(() {
+          if (res['age'] != null) _ageCtrl.text = res['age'].toString();
+          final exp = (res['monthly_living_expenses_estimate'] as num?) ?? 0;
+          if (exp > 0) _expCtrl.text = exp.toStringAsFixed(0);
+          final emp = res['employment_type']?.toString();
+          if (emp == 'salaried' || emp == 'self_employed') _empType = emp!;
+        });
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -981,6 +1005,8 @@ class _RetirementSheetState extends State<_RetirementSheet> {
       _infCtrl,
       _preCtrl,
       _postCtrl,
+      _pensionCtrl,
+      _salGrowthCtrl,
     ]) {
       c.dispose();
     }
@@ -1025,6 +1051,11 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               AppValidators.parseFiniteAmount(_preCtrl.text) ?? 10.0,
           'post_retirement_return_pct':
               AppValidators.parseFiniteAmount(_postCtrl.text) ?? 7.0,
+          'monthly_pension_today':
+              AppValidators.parseFiniteAmount(_pensionCtrl.text) ?? 0.0,
+          'employment_type': _empType,
+          'expected_salary_growth_pct':
+              AppValidators.parseFiniteAmount(_salGrowthCtrl.text) ?? 0.0,
         },
       );
       if (mounted) {
@@ -1050,6 +1081,20 @@ class _RetirementSheetState extends State<_RetirementSheet> {
       title: 'Retirement Planner',
       termKey: 'retirement_corpus',
       children: [
+        const Text(
+          'Estimates how much money you may need to cover living expenses after you stop working, adjusted for rising prices (inflation). Prefills from your Financial Profile when available.',
+          style: TextStyle(fontSize: 12.5),
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'salaried', label: Text('Salaried')),
+            ButtonSegment(value: 'self_employed', label: Text('Self-Employed')),
+          ],
+          selected: {_empType},
+          onSelectionChanged: (s) => setState(() => _empType = s.first),
+        ),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
@@ -1129,6 +1174,31 @@ class _RetirementSheetState extends State<_RetirementSheet> {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _pensionCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Expected Pension / mo',
+                  prefixText: '₹ ',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _salGrowthCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Income Growth %'),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         FilledButton(
           onPressed: _busy ? null : _calc,
@@ -1148,6 +1218,14 @@ class _RetirementSheetState extends State<_RetirementSheet> {
               padding: const EdgeInsets.all(14),
               child: Column(
                 children: [
+                  if (_res!['plain_explanation'] != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        _res!['plain_explanation'].toString(),
+                        style: const TextStyle(fontSize: 12.5, height: 1.35),
+                      ),
+                    ),
                   _kvRow(
                     context,
                     'Monthly expense at retirement',
@@ -1208,6 +1286,8 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
   final _infCtrl = TextEditingController(text: '8.0');
   final _retCtrl = TextEditingController(text: '10.0');
   final _capCtrl = TextEditingController(text: '');
+  String _goalCategory = 'college_education';
+  String _riskPref = 'moderate';
   Map<String, dynamic>? _res;
   bool _busy = false;
   String? _error;
@@ -1255,6 +1335,8 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
               AppValidators.parseFiniteAmount(_retCtrl.text) ?? 10.0,
           if (AppValidators.parseFiniteAmount(_capCtrl.text) != null)
             'monthly_capacity': AppValidators.parseFiniteAmount(_capCtrl.text),
+          'goal_category': _goalCategory,
+          'risk_preference': _riskPref,
         },
       );
       if (mounted) {
@@ -1280,6 +1362,53 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
       title: 'Child Future & Education Plan',
       termKey: 'inflation',
       children: [
+        DropdownButtonFormField<String>(
+          isExpanded: true,
+          initialValue: _goalCategory,
+          decoration: const InputDecoration(labelText: 'Goal Type'),
+          items: const [
+            DropdownMenuItem(
+              value: 'school_education',
+              child: Text('School Education'),
+            ),
+            DropdownMenuItem(
+              value: 'college_education',
+              child: Text('College Education'),
+            ),
+            DropdownMenuItem(
+              value: 'higher_studies',
+              child: Text('Higher Studies'),
+            ),
+            DropdownMenuItem(
+              value: 'marriage',
+              child: Text('Marriage Planning'),
+            ),
+            DropdownMenuItem(value: 'custom', child: Text('Other Future Goal')),
+          ],
+          onChanged: (v) => setState(() => _goalCategory = v!),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          isExpanded: true,
+          initialValue: _riskPref,
+          decoration: const InputDecoration(labelText: 'Risk Comfort'),
+          items: const [
+            DropdownMenuItem(
+              value: 'conservative',
+              child: Text('Conservative (Safety first)'),
+            ),
+            DropdownMenuItem(
+              value: 'moderate',
+              child: Text('Moderate (Balanced)'),
+            ),
+            DropdownMenuItem(
+              value: 'aggressive',
+              child: Text('Aggressive (Long-term growth)'),
+            ),
+          ],
+          onChanged: (v) => setState(() => _riskPref = v!),
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
@@ -1405,6 +1534,49 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
                       ),
                       color: AppColors.warning,
                     ),
+                  if (_res!['eligible_options'] is List) ...[
+                    const Divider(height: 16),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Eligible vs Unsuitable Options',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...(_res!['eligible_options'] as List).map((raw) {
+                      final opt = Map<String, dynamic>.from(raw as Map);
+                      final ok = opt['eligible'] == true;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              ok
+                                  ? Icons.check_circle_outline
+                                  : Icons.block_rounded,
+                              size: 16,
+                              color: ok ? AppColors.income : AppColors.warning,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${opt['option']}: ${opt['reason']}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
                 ],
               ),
             ),

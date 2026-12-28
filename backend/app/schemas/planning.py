@@ -350,6 +350,8 @@ class RetirementPlanRequest(APIModel):
     pre_retirement_return_pct: float = Field(default=10.0, ge=-30, le=40)
     post_retirement_return_pct: float = Field(default=7.0, ge=-30, le=30)
     monthly_pension_today: float = Field(default=0, ge=0, le=100_000_000)
+    employment_type: Literal["salaried", "self_employed", "irregular", "other"] = "salaried"
+    expected_salary_growth_pct: float = Field(default=0.0, ge=-20, le=30)
 
     @model_validator(mode="after")
     def validate_ages(self):
@@ -368,6 +370,8 @@ class ChildGoalPlanRequest(APIModel):
     expected_inflation_pct: float = Field(default=8.0, ge=0, le=25)
     expected_return_pct: float = Field(default=10.0, ge=-30, le=40)
     monthly_capacity: float | None = Field(default=None, ge=0, le=100_000_000)
+    goal_category: Literal["school_education", "college_education", "higher_studies", "marriage", "custom"] = "college_education"
+    risk_preference: Literal["conservative", "moderate", "aggressive"] = "moderate"
 
     @model_validator(mode="after")
     def validate_child_ages(self):
