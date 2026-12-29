@@ -118,9 +118,15 @@ Widget _legendDot(Color color, String label) => Row(
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     ),
     const SizedBox(width: 4),
-    Text(
-      label,
-      style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w700),
+    Flexible(
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          color: color,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     ),
   ],
 );
@@ -289,6 +295,88 @@ class LoanTimelineSection extends StatelessWidget {
             ),
           ),
         ),
+        if (principal > 0 || totalInt > 0) ...[
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isTa
+                        ? 'அசல் vs வட்டி பகிர்வு'
+                        : 'Principal vs Interest Breakdown',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 118,
+                        height: 118,
+                        child: PieChart(
+                          PieChartData(
+                            centerSpaceRadius: 30,
+                            sectionsSpace: 2,
+                            sections: [
+                              PieChartSectionData(
+                                value: principal.toDouble().clamp(
+                                  0.01,
+                                  double.infinity,
+                                ),
+                                color: AppColors.primary,
+                                radius: 24,
+                                title: '',
+                              ),
+                              if (totalInt > 0)
+                                PieChartSectionData(
+                                  value: totalInt.toDouble(),
+                                  color: AppColors.expense,
+                                  radius: 24,
+                                  title: '',
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _legendDot(
+                              AppColors.primary,
+                              '${isTa ? "அசல்" : "Principal"}: ${AppFormatters.compactInr(principal)}',
+                            ),
+                            const SizedBox(height: 6),
+                            _legendDot(
+                              AppColors.expense,
+                              '${isTa ? "மொத்த வட்டி" : "Interest"}: ${AppFormatters.compactInr(totalInt)}',
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              totalRepay > 0
+                                  ? '${((totalInt / totalRepay) * 100).toStringAsFixed(1)}% ${isTa ? "வட்டிப் பகுதி" : "goes to interest"}'
+                                  : '',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.mutedLight,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (spots.length >= 2) ...[
           const SizedBox(height: 12),
           Card(
@@ -309,6 +397,22 @@ class LoanTimelineSection extends StatelessWidget {
                     height: 170,
                     child: LineChart(
                       LineChartData(
+                        lineTouchData: LineTouchData(
+                          touchTooltipData: LineTouchTooltipData(
+                            getTooltipItems: (items) => items
+                                .map(
+                                  (s) => LineTooltipItem(
+                                    'M${s.x.round()}: ${AppFormatters.compactInr(s.y)}',
+                                    const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ),
                         gridData: const FlGridData(
                           show: true,
                           drawVerticalLine: false,
@@ -674,6 +778,22 @@ class InvestmentTimelineSection extends StatelessWidget {
                     height: 175,
                     child: LineChart(
                       LineChartData(
+                        lineTouchData: LineTouchData(
+                          touchTooltipData: LineTouchTooltipData(
+                            getTooltipItems: (items) => items
+                                .map(
+                                  (s) => LineTooltipItem(
+                                    'Y${s.x.round()}: ${AppFormatters.compactInr(s.y)}',
+                                    const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ),
                         gridData: const FlGridData(
                           show: true,
                           drawVerticalLine: false,
@@ -833,14 +953,23 @@ class InvestmentTimelineSection extends StatelessWidget {
 
 /// Year-wise combined loan + investment timeline for Smart Purchase & Wealth Planner.
 /// Strictly renders exact backend `yearly_summary` values — zero client-side fabrication.
-class CombinedStrategyTimelineSection extends StatelessWidget {
+class CombinedStrategyTimelineSection extends StatefulWidget {
   const CombinedStrategyTimelineSection({super.key, required this.strategy});
 
   final Map<String, dynamic> strategy;
 
   @override
+  State<CombinedStrategyTimelineSection> createState() =>
+      _CombinedStrategyTimelineSectionState();
+}
+
+class _CombinedStrategyTimelineSectionState
+    extends State<CombinedStrategyTimelineSection> {
+  int _selectedIdx = 0;
+
+  @override
   Widget build(BuildContext context) {
-    final rawList = strategy['yearly_summary'];
+    final rawList = widget.strategy['yearly_summary'];
     if (rawList is! List || rawList.isEmpty) return const SizedBox.shrink();
 
     final lang = _safeLang(context);
@@ -848,6 +977,8 @@ class CombinedStrategyTimelineSection extends StatelessWidget {
     final rows = rawList
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    final safeIdx = _selectedIdx.clamp(0, rows.length - 1);
+    final activeRow = rows[safeIdx];
 
     final nwSpots = <FlSpot>[];
     final invSpots = <FlSpot>[];
@@ -900,6 +1031,22 @@ class CombinedStrategyTimelineSection extends StatelessWidget {
                   height: 185,
                   child: LineChart(
                     LineChartData(
+                      lineTouchData: LineTouchData(
+                        touchTooltipData: LineTouchTooltipData(
+                          getTooltipItems: (items) => items
+                              .map(
+                                (s) => LineTooltipItem(
+                                  'Y${s.x.round()}: ${AppFormatters.compactInr(s.y)}',
+                                  const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ),
                       gridData: const FlGridData(
                         show: true,
                         drawVerticalLine: false,
@@ -958,6 +1105,98 @@ class CombinedStrategyTimelineSection extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (rows.length > 1) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        '${isTa ? "ஆண்டு தேர்வு" : "Inspect Year"}: ${activeRow['year']}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: safeIdx.toDouble(),
+                          min: 0,
+                          max: (rows.length - 1).toDouble(),
+                          divisions: rows.length - 1,
+                          onChanged: (v) =>
+                              setState(() => _selectedIdx = v.round()),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      children: [
+                        _miniKv(
+                          AppStrings.t(lang, 'lblDebtBal'),
+                          AppFormatters.inr(
+                            activeRow['debt_remaining'] as num?,
+                            decimals: false,
+                          ),
+                          valueColor: AppColors.expense,
+                        ),
+                        _miniKv(
+                          AppStrings.t(lang, 'lblInvestments'),
+                          AppFormatters.inr(
+                            activeRow['investments'] as num?,
+                            decimals: false,
+                          ),
+                          valueColor: AppColors.info,
+                        ),
+                        if (activeRow['cumulative_contributions'] != null)
+                          _miniKv(
+                            AppStrings.t(lang, 'lblContributions'),
+                            AppFormatters.inr(
+                              activeRow['cumulative_contributions'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                        if (activeRow['cumulative_withdrawals'] != null)
+                          _miniKv(
+                            AppStrings.t(lang, 'lblWithdrawals'),
+                            AppFormatters.inr(
+                              activeRow['cumulative_withdrawals'] as num?,
+                              decimals: false,
+                            ),
+                          ),
+                        if (activeRow['cumulative_borrowing_cost'] != null)
+                          _miniKv(
+                            AppStrings.t(lang, 'lblBorrowingCost'),
+                            AppFormatters.inr(
+                              activeRow['cumulative_borrowing_cost'] as num?,
+                              decimals: false,
+                            ),
+                            valueColor: AppColors.warning,
+                          ),
+                        _miniKv(
+                          AppStrings.t(lang, 'lblLiquidCash'),
+                          AppFormatters.inr(
+                            activeRow['liquid_balance'] as num?,
+                            decimals: false,
+                          ),
+                        ),
+                        _miniKv(
+                          AppStrings.t(lang, 'lblNetWorth'),
+                          AppFormatters.inr(
+                            activeRow['net_worth'] as num?,
+                            decimals: false,
+                          ),
+                          valueColor: AppColors.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

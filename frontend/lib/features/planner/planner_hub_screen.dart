@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +10,7 @@ import '../../core/validators/validators.dart';
 import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../../shared/widgets/slider_number_field.dart';
 import '../analytics/analytics_screens.dart';
 import 'financial_education_widgets.dart';
 import 'financial_glossary_screen.dart';
@@ -286,9 +290,12 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
   Map<String, dynamic>? _affRes;
   bool _busy = false;
   String? _error;
+  Timer? _debounce;
+  int _reqSeq = 0;
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _costCtrl.dispose();
     _dpCtrl.dispose();
     _rateCtrl.dispose();
@@ -297,8 +304,37 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
     super.dispose();
   }
 
-  Future<void> _calculate() async {
-    if (!_formKey.currentState!.validate()) return;
+  void _scheduleCalc() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) _calculate(isAuto: true);
+    });
+  }
+
+  Future<void> _calculate({bool isAuto = false}) async {
+    final cost = AppValidators.parseFiniteAmount(_costCtrl.text);
+    final dp = AppValidators.parseFiniteAmount(_dpCtrl.text) ?? 0;
+    final rate = AppValidators.parseFiniteAmount(_rateCtrl.text);
+    final tenure = int.tryParse(_tenureCtrl.text.trim());
+    if (cost == null ||
+        cost <= 0 ||
+        dp < 0 ||
+        dp > cost ||
+        rate == null ||
+        rate < 0 ||
+        rate > 40 ||
+        tenure == null ||
+        tenure < 1 ||
+        tenure > 360) {
+      if (!isAuto) {
+        setState(
+          () => _error =
+              'Check your values: down payment must be ≤ purchase cost, rate 0–40%, and tenure 1–360 months.',
+        );
+      }
+      return;
+    }
+    final seq = ++_reqSeq;
     setState(() {
       _busy = true;
       _error = null;
@@ -309,12 +345,12 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
           await api.post(
                 '/loans/calculate',
                 data: {
-                  'purchase_amount': double.parse(_costCtrl.text.trim()),
-                  'down_payment': double.parse(_dpCtrl.text.trim()),
-                  'annual_interest_rate': double.parse(_rateCtrl.text.trim()),
-                  'tenure_months': int.parse(_tenureCtrl.text.trim()),
+                  'purchase_amount': cost,
+                  'down_payment': dp,
+                  'annual_interest_rate': rate,
+                  'tenure_months': tenure,
                   'monthly_prepayment':
-                      double.tryParse(_prepayCtrl.text.trim()) ?? 0,
+                      AppValidators.parseFiniteAmount(_prepayCtrl.text) ?? 0,
                 },
               )
               as Map<String, dynamic>;
@@ -328,19 +364,19 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
                 },
               )
               as Map<String, dynamic>;
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _loanRes = res;
           _affRes = aff;
-          _busy = false;
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _busy = false;
-        });
+      if (mounted && seq == _reqSeq) {
+        setState(() => _error = e.toString());
+      }
+    } finally {
+      if (mounted && seq == _reqSeq) {
+        setState(() => _busy = false);
       }
     }
   }
@@ -389,69 +425,88 @@ class _LoanPlannerScreenState extends State<LoanPlannerScreen> {
             key: _formKey,
             child: Column(
               children: [
-                TextFormField(
+                SliderNumberField(
+                  label: 'What is the total purchase cost?',
                   controller: _costCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Purchase Cost (INR)',
-                    prefixText: '₹ ',
-                  ),
-                  validator: AppValidators.positiveAmount,
+                  min: 50000,
+                  max: 10000000,
+                  step: 25000,
+                  prefixText: '₹ ',
+                  onChanged: (_) {
+                    setState(() {});
+                    _scheduleCalc();
+                  },
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
+                SliderNumberField(
+                  label: 'How much can you pay upfront (down payment)?',
                   controller: _dpCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Down Payment (INR)',
-                    prefixText: '₹ ',
+                  min: 0,
+                  max: math.max(
+                    100000,
+                    AppValidators.parseFiniteAmount(_costCtrl.text) ?? 1000000,
                   ),
-                  validator: AppValidators.nonNegativeAmount,
+                  step: 10000,
+                  prefixText: '₹ ',
+                  infoTermKey: 'down_payment',
+                  onChanged: (_) {
+                    setState(() {});
+                    _scheduleCalc();
+                  },
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _rateCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Interest Rate (%)',
-                        ),
-                        validator: AppValidators.interestRate,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _tenureCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Tenure (months)',
-                        ),
-                        validator: AppValidators.tenureMonths,
-                      ),
-                    ),
-                  ],
+                SliderNumberField(
+                  label: 'Expected yearly interest rate (%)',
+                  controller: _rateCtrl,
+                  min: 0,
+                  max: 24,
+                  step: 0.1,
+                  decimals: 1,
+                  suffixText: '%',
+                  infoTermKey: 'apr',
+                  onChanged: (_) {
+                    setState(() {});
+                    _scheduleCalc();
+                  },
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
+                SliderNumberField(
+                  label: 'How many months do you want to repay?',
+                  controller: _tenureCtrl,
+                  min: 6,
+                  max: 360,
+                  step: 6,
+                  suffixText: ' mo',
+                  helperText:
+                      '≈ ${(((int.tryParse(_tenureCtrl.text.trim()) ?? 60) / 12.0)).toStringAsFixed(1)} years',
+                  onChanged: (_) {
+                    setState(() {});
+                    _scheduleCalc();
+                  },
+                ),
+                SliderNumberField(
+                  label: 'Extra monthly prepayment (optional)',
                   controller: _prepayCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Extra Monthly Prepayment (optional)',
-                    prefixText: '₹ ',
-                  ),
+                  min: 0,
+                  max: 100000,
+                  step: 1000,
+                  prefixText: '₹ ',
+                  infoTermKey: 'loan_prepayment',
+                  onChanged: (_) {
+                    setState(() {});
+                    _scheduleCalc();
+                  },
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 6),
                 FilledButton(
                   onPressed: _busy ? null : _calculate,
                   child: Text(
-                    _busy ? 'Calculating...' : 'Calculate EMI & Affordability',
+                    _busy
+                        ? 'Updating simulation...'
+                        : 'Calculate EMI & Affordability',
                   ),
                 ),
+                if (_busy && _loanRes != null) ...[
+                  const SizedBox(height: 8),
+                  const LinearProgressIndicator(minHeight: 3),
+                ],
               ],
             ),
           ),
@@ -575,6 +630,8 @@ class _InvestmentCalculatorsScreenState
   Map<String, dynamic>? _result;
   bool _busy = false;
   String? _error;
+  Timer? _debounce;
+  int _reqSeq = 0;
 
   @override
   void initState() {
@@ -594,6 +651,7 @@ class _InvestmentCalculatorsScreenState
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _amtCtrl.dispose();
     _wdCtrl.dispose();
     _rateCtrl.dispose();
@@ -603,21 +661,30 @@ class _InvestmentCalculatorsScreenState
     super.dispose();
   }
 
-  Future<void> _calc() async {
+  void _scheduleCalc() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) _calc(isAuto: true);
+    });
+  }
+
+  Future<void> _calc({bool isAuto = false}) async {
     final amt = AppValidators.parseFiniteAmount(_amtCtrl.text);
     final rate = AppValidators.parseFiniteAmount(_rateCtrl.text) ?? 0;
     final tenure = int.tryParse(_tenureCtrl.text.trim());
     if (amt == null || amt <= 0 || tenure == null || tenure <= 0) {
-      setState(
-        () => _error =
-            'Enter a valid amount greater than ₹0 and tenure in months.',
-      );
+      if (!isAuto) {
+        setState(
+          () => _error =
+              'Enter a valid amount greater than ₹0 and tenure in months.',
+        );
+      }
       return;
     }
+    final seq = ++_reqSeq;
     setState(() {
       _busy = true;
       _error = null;
-      _result = null;
     });
     try {
       final api = context.read<AuthController>().api;
@@ -740,18 +807,18 @@ class _InvestmentCalculatorsScreenState
             },
           );
       }
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _result = Map<String, dynamic>.from(res as Map);
-          _busy = false;
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _busy = false;
-        });
+      if (mounted && seq == _reqSeq) {
+        setState(() => _error = e.toString());
+      }
+    } finally {
+      if (mounted && seq == _reqSeq) {
+        setState(() => _busy = false);
       }
     }
   }
@@ -895,84 +962,126 @@ class _InvestmentCalculatorsScreenState
             ),
             const SizedBox(height: 10),
           ],
-          TextField(
+          SliderNumberField(
+            label: '${labels[_mode]}?',
             controller: _amtCtrl,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: '${labels[_mode]} (INR)',
-              prefixText: '₹ ',
-            ),
+            min: (_mode == 'sip' || _mode == 'step_up' || _mode == 'rd')
+                ? 500
+                : 10000,
+            max: (_mode == 'sip' || _mode == 'step_up' || _mode == 'rd')
+                ? 100000
+                : 5000000,
+            step: (_mode == 'sip' || _mode == 'step_up' || _mode == 'rd')
+                ? 500
+                : 10000,
+            prefixText: '₹ ',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleCalc();
+            },
           ),
-          const SizedBox(height: 10),
-          if (_mode == 'swp' || _mode == 'stp' || _mode == 'bond') ...[
-            TextField(
+          if (_mode == 'swp' || _mode == 'stp' || _mode == 'bond')
+            SliderNumberField(
+              label: _mode == 'bond'
+                  ? 'Purchase price per bond'
+                  : (_mode == 'stp'
+                        ? 'Monthly transfer amount'
+                        : 'Monthly withdrawal amount'),
               controller: _wdCtrl,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: _mode == 'bond'
-                    ? 'Purchase Price (INR)'
-                    : (_mode == 'stp'
-                          ? 'Transfer Amount per Month (INR)'
-                          : 'Monthly Withdrawal (INR)'),
-                prefixText: '₹ ',
-              ),
+              min: _mode == 'bond' ? 1000 : 1000,
+              max: _mode == 'bond' ? 1000000 : 100000,
+              step: 500,
+              prefixText: '₹ ',
+              onChanged: (_) {
+                setState(() {});
+                _scheduleCalc();
+              },
             ),
-            const SizedBox(height: 10),
-          ],
-          if (_mode == 'step_up') ...[
-            TextField(
+          if (_mode == 'step_up')
+            SliderNumberField(
+              label: 'Yearly SIP increase (%)',
               controller: _stepCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Yearly SIP Increase (%)',
-              ),
+              min: 0,
+              max: 30,
+              step: 1,
+              decimals: 0,
+              suffixText: '%',
+              onChanged: (_) {
+                setState(() {});
+                _scheduleCalc();
+              },
             ),
-            const SizedBox(height: 10),
-          ],
-          if (_mode == 'stp') ...[
-            TextField(
+          if (_mode == 'stp')
+            SliderNumberField(
+              label: 'Destination fund assumed return (%)',
               controller: _dstRateCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Destination Fund Assumed Return (%)',
-              ),
+              min: -10,
+              max: 24,
+              step: 0.5,
+              decimals: 1,
+              signed: true,
+              suffixText: '%',
+              onChanged: (_) {
+                setState(() {});
+                _scheduleCalc();
+              },
             ),
-            const SizedBox(height: 10),
-          ],
-          if (_mode != 'lumpsum') ...[
-            TextField(
+          if (_mode != 'lumpsum')
+            SliderNumberField(
+              label: _mode == 'govt'
+                  ? 'Optional rate override (% — blank uses official rate)'
+                  : (_mode == 'bond'
+                        ? 'Annual coupon rate (%)'
+                        : (_mode == 'stp'
+                              ? 'Source fund assumed return (%)'
+                              : 'Expected yearly rate / return (%)')),
               controller: _rateCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              decoration: InputDecoration(
-                labelText: _mode == 'govt'
-                    ? 'Optional Rate Override (% — blank uses official verified rate)'
-                    : (_mode == 'bond'
-                          ? 'Annual Coupon Rate (%)'
-                          : (_mode == 'stp'
-                                ? 'Source Fund Assumed Return (%)'
-                                : 'Expected Annual Rate / Return (%)')),
-              ),
+              min:
+                  (_mode == 'fd' ||
+                      _mode == 'rd' ||
+                      _mode == 'ladder' ||
+                      _mode == 'govt')
+                  ? 0
+                  : -10,
+              max: 24,
+              step: 0.5,
+              decimals: 1,
+              signed:
+                  _mode == 'sip' ||
+                  _mode == 'step_up' ||
+                  _mode == 'stp' ||
+                  _mode == 'swp',
+              suffixText: '%',
+              onChanged: (_) {
+                setState(() {});
+                _scheduleCalc();
+              },
             ),
-            const SizedBox(height: 10),
-          ],
-          TextField(
+          SliderNumberField(
+            label: 'How many months do you want to continue?',
             controller: _tenureCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Tenure (months)'),
+            min: 6,
+            max: 360,
+            step: 6,
+            suffixText: ' mo',
+            helperText:
+                '≈ ${(((int.tryParse(_tenureCtrl.text.trim()) ?? 60) / 12.0)).toStringAsFixed(1)} years',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleCalc();
+            },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 6),
           FilledButton(
             onPressed: _busy ? null : _calc,
-            child: Text(_busy ? 'Calculating...' : 'Calculate Projection'),
+            child: Text(
+              _busy ? 'Updating projection...' : 'Calculate Projection',
+            ),
           ),
+          if (_busy && _result != null) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(minHeight: 3),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 10),
             Text(_error!, style: const TextStyle(color: AppColors.expense)),

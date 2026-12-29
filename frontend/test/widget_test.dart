@@ -28,6 +28,7 @@ import 'package:spendwise_ai/features/planner/smart_purchase_planner_screen.dart
 import 'package:spendwise_ai/features/profile/profile_screens.dart';
 import 'package:spendwise_ai/providers/app_providers.dart';
 import 'package:spendwise_ai/shared/widgets/common_widgets.dart';
+import 'package:spendwise_ai/shared/widgets/slider_number_field.dart';
 
 class _FakeSecureStorage extends FlutterSecureStorage {
   final Map<String, String> _mem = {};
@@ -1665,11 +1666,11 @@ void main() {
         expect(find.text('ஆண்டு வாரியான திட்ட மதிப்பீடு'), findsOneWidget);
         await tester.tap(find.textContaining('ஆண்டு 1'));
         await tester.pumpAndSettle();
-        expect(find.text('நிலுவைக் கடன்'), findsOneWidget);
+        expect(find.text('நிலுவைக் கடன்'), findsAtLeastNWidgets(1));
         expect(find.text('முதலீடுகள்'), findsAtLeastNWidgets(1));
-        expect(find.text('பங்களிப்புகள்'), findsOneWidget);
-        expect(find.text('எடுத்த தொகை'), findsOneWidget);
-        expect(find.text('கடன் செலவு'), findsOneWidget);
+        expect(find.text('பங்களிப்புகள்'), findsAtLeastNWidgets(1));
+        expect(find.text('எடுத்த தொகை'), findsAtLeastNWidgets(1));
+        expect(find.text('கடன் செலவு'), findsAtLeastNWidgets(1));
         expect(find.text('நிகர மதிப்பு'), findsAtLeastNWidgets(1));
         expect(tester.takeException(), isNull);
       },
@@ -1883,6 +1884,121 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Cached Priya'), findsOneWidget);
         expect(find.text('Retry'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'SliderNumberField syncs slider & text bidirectionally and adapts range beyond initial max',
+      (tester) async {
+        final ctrl = TextEditingController(text: '500000');
+        double? lastVal;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: StatefulBuilder(
+              builder: (_, setState) => Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SliderNumberField(
+                    label: 'How much do you want to borrow?',
+                    controller: ctrl,
+                    min: 50000,
+                    max: 1000000,
+                    step: 10000,
+                    prefixText: '₹ ',
+                    onChanged: (v) => setState(() => lastVal = v),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Type exact amount BEYOND initial max (25L > 10L) — must NOT clamp or crash Slider
+        await tester.enterText(find.byType(TextField), '2500000');
+        await tester.pumpAndSettle();
+        expect(ctrl.text, '2500000');
+        expect(lastVal, 2500000.0);
+        expect(tester.takeException(), isNull);
+
+        // Drag slider updates text field cleanly
+        final slider = tester.widget<Slider>(find.byType(Slider));
+        slider.onChanged?.call(1200000);
+        await tester.pumpAndSettle();
+        expect(ctrl.text, '1200000');
+        expect(tester.takeException(), isNull);
+        ctrl.dispose();
+      },
+    );
+
+    testWidgets(
+      'LoanTimelineSection shows Principal vs Interest donut and CombinedStrategyTimelineSection year slider switches snapshots',
+      (tester) async {
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'en',
+        );
+        final loanRes = {
+          'loan_principal': 800000.0,
+          'annual_interest_rate': 9.0,
+          'monthly_emi': 16607.0,
+          'total_interest': 196400.0,
+          'total_repayment': 996400.0,
+          'actual_tenure_months': 60,
+        };
+        final strat = {
+          'yearly_summary': [
+            {
+              'year': 1,
+              'month': 12,
+              'liquid_balance': 210000.0,
+              'investments': 320000.0,
+              'cumulative_contributions': 300000.0,
+              'cumulative_withdrawals': 20000.0,
+              'cumulative_borrowing_cost': 68000.0,
+              'debt_remaining': 660000.0,
+              'net_worth': 870000.0,
+            },
+            {
+              'year': 2,
+              'month': 24,
+              'liquid_balance': 240000.0,
+              'investments': 390000.0,
+              'cumulative_contributions': 340000.0,
+              'cumulative_withdrawals': 40000.0,
+              'cumulative_borrowing_cost': 120000.0,
+              'debt_remaining': 500000.0,
+              'net_worth': 1030000.0,
+            },
+          ],
+        };
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ExperienceController>.value(
+            value: exp,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      LoanTimelineSection(loanRes: loanRes),
+                      CombinedStrategyTimelineSection(strategy: strat),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Principal vs Interest Breakdown'), findsOneWidget);
+        expect(find.text('Inspect Year: 1'), findsOneWidget);
+        final slider = tester.widget<Slider>(find.byType(Slider));
+        slider.onChanged?.call(1);
+        await tester.pumpAndSettle();
+        expect(find.text('Inspect Year: 2'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
