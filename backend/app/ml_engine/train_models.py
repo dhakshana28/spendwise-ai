@@ -21,7 +21,14 @@ import joblib
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression, SGDClassifier
-from sklearn.metrics import accuracy_score, classification_report, f1_score
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
 from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 from sklearn.naive_bayes import ComplementNB
 from sklearn.pipeline import FeatureUnion, Pipeline
@@ -785,15 +792,32 @@ def train_and_save() -> dict:
     final_pipeline = candidates[best_name]
     final_pipeline.fit(clean_texts, clean_labels)
 
+    # Compute exact confusion matrix + precision/recall/macro-F1 on holdout split
+    final_holdout = candidates[best_name]
+    final_holdout.fit(x_train, y_train)
+    holdout_preds = final_holdout.predict(x_test)
+    classes_sorted = sorted(set(clean_labels))
+    cm = confusion_matrix(y_test, holdout_preds, labels=classes_sorted).tolist()
+    macro_f1 = float(f1_score(y_test, holdout_preds, average="macro", zero_division=0))
+    w_prec = float(precision_score(y_test, holdout_preds, average="weighted", zero_division=0))
+    w_rec = float(recall_score(y_test, holdout_preds, average="weighted", zero_division=0))
+
+    # Refit winning pipeline on full deduplicated training corpus
+    final_pipeline.fit(clean_texts, clean_labels)
+
     metrics = {
         "model_type": f"FeatureUnion(word+char TF-IDF) + {best_name}",
         "selected_classifier": best_name,
         "training_corpus_size": len(clean_texts),
         "deduplicated_from": len(TRAINING_SAMPLES),
         "unseen_benchmark_size": len(unseen_texts),
-        "classes": sorted(set(clean_labels)),
+        "classes": classes_sorted,
         "holdout_accuracy": round(best_holdout_acc, 4),
         "holdout_weighted_f1": round(best_holdout_f1, 4),
+        "holdout_macro_f1": round(macro_f1, 4),
+        "holdout_weighted_precision": round(w_prec, 4),
+        "holdout_weighted_recall": round(w_rec, 4),
+        "confusion_matrix": {"labels": classes_sorted, "matrix": cm},
         "unseen_accuracy": round(best_unseen_acc, 4),
         "unseen_weighted_f1": round(best_unseen_f1, 4),
         "cv_5fold_mean_f1": round(best_cv, 4),
@@ -818,6 +842,11 @@ def train_and_save() -> dict:
     joblib.dump({"pipeline": final_pipeline, "metrics": metrics}, out_dir / "categorizer.joblib")
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
+    # Controlled synthetic evaluation benchmarks for Forecasting & Isolation Forest
+    # (Strictly labelled synthetic benchmarks — NEVER inserted into any user account.)
+    benchmarks = run_controlled_ml_benchmarks()
+    (out_dir / "ml_benchmarks.json").write_text(json.dumps(benchmarks, indent=2), encoding="utf-8")
+
     ds_dir = ROOT / "datasets"
     ds_dir.mkdir(parents=True, exist_ok=True)
     with (ds_dir / "transaction_categorizer_corpus.csv").open("w", encoding="utf-8") as fh:
@@ -827,6 +856,94 @@ def train_and_save() -> dict:
             fh.write(f'"{safe}","{cat}"\n')
 
     return metrics
+
+
+def run_controlled_ml_benchmarks() -> dict:
+    """Reproducible controlled evaluation for Expense Forecasting & Isolation Forest."""
+    import math
+    from datetime import date
+
+    from app.ml_engine.analytics_and_forecast import detect_anomalies, forecast_expenses
+    from app.utils.dates import add_months
+
+    base_d = date(2025, 1, 15)
+    patterns: dict[str, list[float]] = {
+        "steady_salaried": [
+            34500, 35200, 34900, 35600, 35100, 34800,
+            35400, 35900, 34700, 35300, 35500, 35000,
+            35200, 34800, 35700, 35100, 35400, 35000,
+        ],
+        "trending_growth": [
+            30000 + i * 950 + (450 if i % 3 == 0 else -300) for i in range(18)
+        ],
+        "seasonal_festive": [
+            36000 + (9500 if (i % 12) in (9, 10) else 0) + round(2200 * math.sin(2 * math.pi * i / 12))
+            for i in range(18)
+        ],
+    }
+
+    forecast_results: list[dict] = []
+    for name, vals in patterns.items():
+        txns = [
+            {
+                "id": f"bench_{name}_{i}",
+                "transaction_type": "expense",
+                "transaction_date": add_months(base_d, i).isoformat(),
+                "amount_paise": int(round(v * 100)),
+                "category": "Food",
+                "is_essential": True,
+            }
+            for i, v in enumerate(vals)
+        ]
+        fc = forecast_expenses(txns, horizon_months=3, profile_monthly_income=80000)
+        forecast_results.append({
+            "pattern": name,
+            "months": len(vals),
+            "selected_model": fc["selected_model"],
+            "model_comparison": fc["model_comparison"],
+        })
+
+    # Controlled Isolation Forest benchmark (27 normal + 3 injected high-spend outliers)
+    synth_txns: list[dict] = []
+    for i in range(27):
+        cat = ["Food", "Transport", "Shopping"][i % 3]
+        amt = 450 + (i % 5) * 180 if cat == "Food" else (300 + (i % 4) * 120 if cat == "Transport" else 1500 + (i % 4) * 350)
+        synth_txns.append({
+            "id": f"norm_{i}",
+            "description": f"Regular {cat} spend {i}",
+            "category": cat,
+            "transaction_date": f"2026-06-{(i % 28) + 1:02d}",
+            "amount_paise": int(amt * 100),
+        })
+    injected_ids = {"out_food", "out_transport", "out_shopping"}
+    synth_txns.extend([
+        {"id": "out_food", "description": "Banquet Catering Outlier", "category": "Food", "transaction_date": "2026-06-14", "amount_paise": 18500 * 100},
+        {"id": "out_transport", "description": "Emergency Flight Outlier", "category": "Transport", "transaction_date": "2026-06-21", "amount_paise": 22000 * 100},
+        {"id": "out_shopping", "description": "Electronics Spike Outlier", "category": "Shopping", "transaction_date": "2026-06-28", "amount_paise": 48000 * 100},
+    ])
+    anom = detect_anomalies(synth_txns)
+    flagged_ids = {item["transaction_id"] for item in anom["items"]}
+    tp = len(flagged_ids & injected_ids)
+    fp = len(flagged_ids - injected_ids)
+    fn = len(injected_ids - flagged_ids)
+
+    return {
+        "benchmark_note": (
+            "Controlled synthetic evaluation benchmarks ONLY (reproducible script output). "
+            "Never inserted into user accounts and not claimed as real-world fraud accuracy."
+        ),
+        "expense_forecasting_benchmarks": forecast_results,
+        "isolation_forest_benchmark": {
+            "method": anom["method"],
+            "total_transactions": len(synth_txns),
+            "injected_outliers": len(injected_ids),
+            "true_positives": tp,
+            "false_positives": fp,
+            "false_negatives": fn,
+            "recall": round(tp / len(injected_ids), 4),
+            "precision": round(tp / max(tp + fp, 1), 4),
+        },
+    }
 
 
 if __name__ == "__main__":

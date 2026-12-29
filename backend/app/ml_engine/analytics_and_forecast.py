@@ -68,6 +68,7 @@ def analyze_spending(
     transactions: list[dict[str, Any]],
     months_window: int = 12,
     include_anomalies: bool = True,
+    reviewed_anomalies: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Compute category breakdowns, monthly trends, recurring/subscription patterns & anomalies."""
     consumption = [t for t in transactions if t.get("transaction_type") == "expense"]
@@ -153,7 +154,7 @@ def analyze_spending(
                 subscriptions.append(entry)
 
     anomalies = (
-        detect_anomalies(consumption)
+        detect_anomalies(consumption, reviewed_anomalies=reviewed_anomalies)
         if include_anomalies
         else {"status": "deferred", "method": "none", "items": [], "note": "Run on Spending Analytics screen."}
     )
@@ -174,8 +175,12 @@ def analyze_spending(
     }
 
 
-def detect_anomalies(expenses: list[dict[str, Any]]) -> dict[str, Any]:
+def detect_anomalies(
+    expenses: list[dict[str, Any]],
+    reviewed_anomalies: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Use Isolation Forest when sufficient history exists (>= 15 expenses); else rule check."""
+    reviewed = reviewed_anomalies or {}
     if len(expenses) < 5:
         return {
             "status": "insufficient_data",
@@ -190,11 +195,12 @@ def detect_anomalies(expenses: list[dict[str, Any]]) -> dict[str, Any]:
     if len(expenses) >= 15:
         method = "isolation_forest"
         log_amounts = np.log1p(np.maximum(amounts, 0.0)).reshape(-1, 1)
-        # Category median ratios as second feature for contextual outlier detection
+        # Behavioral features: log-amount, category-median ratio, category frequency share, weekend indicator
         cat_vals: dict[str, list[float]] = defaultdict(list)
         for e, amt in zip(expenses, amounts, strict=False):
             cat_vals[e.get("category", "Other expenses")].append(amt)
         cat_medians = {k: float(np.median(v)) for k, v in cat_vals.items()}
+        total_n = max(len(expenses), 1)
         ratios = np.array(
             [
                 amt / max(cat_medians[e.get("category", "Other expenses")], 1.0)
@@ -202,44 +208,69 @@ def detect_anomalies(expenses: list[dict[str, Any]]) -> dict[str, Any]:
             ],
             dtype=float,
         ).reshape(-1, 1)
-        features = np.hstack([log_amounts, ratios])
+        freq_shares = np.array(
+            [len(cat_vals[e.get("category", "Other expenses")]) / total_n for e in expenses],
+            dtype=float,
+        ).reshape(-1, 1)
+        is_weekend = np.array(
+            [
+                1.0 if parse_date_flexible(e["transaction_date"]).weekday() >= 5 else 0.0
+                if e.get("transaction_date")
+                else 0.0
+                for e in expenses
+            ],
+            dtype=float,
+        ).reshape(-1, 1)
+        features = np.hstack([log_amounts, ratios, freq_shares, is_weekend])
 
         model = IsolationForest(contamination=0.10, random_state=42)
         preds = model.fit_predict(features)
         scores = model.decision_function(features)
 
         for e, amt, pred, score in zip(expenses, amounts, preds, scores, strict=False):
+            tid = str(e["id"])
+            review_state = reviewed.get(tid)
+            if review_state == "dismissed":
+                continue
             if pred == -1 and amt >= float(np.median(amounts)):
                 cat_med = cat_medians[e.get("category", "Other expenses")]
+                ratio = amt / max(cat_med, 1.0)
                 items.append({
-                    "transaction_id": e["id"],
+                    "transaction_id": tid,
                     "description": e.get("description", ""),
                     "category": e.get("category", "Other expenses"),
                     "transaction_date": e.get("transaction_date", ""),
                     "amount": float(round_inr(amt)),
                     "category_median": float(round_inr(cat_med)),
+                    "ratio_to_median": round(float(ratio), 2),
                     "anomaly_score": round(float(score), 4),
+                    "review_status": review_state or "pending",
                     "reason": (
-                        f"Higher than usual compared to your typical {e.get('category', 'category')} "
+                        f"{ratio:.1f}x your typical {e.get('category', 'category')} "
                         f"median of ₹{cat_med:,.0f}. Review only — not automatically flagged as fraud."
                     ),
                 })
-        note = "Detected using Isolation Forest on log-amount and category-relative ratio. Unusual does not mean fraudulent."
+        note = "Detected using Isolation Forest on log-amount, category-median ratio, category frequency & weekend pattern. Unusual does not mean fraudulent."
     else:
         method = "rule_based_iqr"
         q1, q3 = float(np.percentile(amounts, 25)), float(np.percentile(amounts, 75))
         iqr = q3 - q1
         threshold = max(q3 + 1.5 * iqr, float(np.median(amounts)) * 2.5)
         for e, amt in zip(expenses, amounts, strict=False):
+            tid = str(e["id"])
+            review_state = reviewed.get(tid)
+            if review_state == "dismissed":
+                continue
             if amt > threshold:
                 items.append({
-                    "transaction_id": e["id"],
+                    "transaction_id": tid,
                     "description": e.get("description", ""),
                     "category": e.get("category", "Other expenses"),
                     "transaction_date": e.get("transaction_date", ""),
                     "amount": float(round_inr(amt)),
                     "category_median": float(round_inr(np.median(amounts))),
                     "anomaly_score": round(float((amt - threshold) / max(threshold, 1.0)), 4),
+                    "review_status": review_state or "pending",
                     "reason": (
                         f"Exceeds simple IQR outlier threshold (₹{threshold:,.0f}). "
                         "Review only — not automatically flagged as fraud."
@@ -398,6 +429,7 @@ def forecast_expenses(
         "selected_model": selected_model,
         "horizon_months": horizon_months,
         "months_of_history": n,
+        "last_recorded_month": last_month_str,
         "historical": non_empty[-12:],
         "forecasts": forecasts,
         "model_comparison": model_comparison,

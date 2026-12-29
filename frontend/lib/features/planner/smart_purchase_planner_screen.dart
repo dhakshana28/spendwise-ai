@@ -2182,6 +2182,32 @@ class _SmartPurchasePlannerScreenState
           ),
         ),
         const SizedBox(height: 12),
+        if (res['ml_expense_forecast_context'] is Map) ...[
+          Card(
+            child: ListTile(
+              dense: true,
+              leading: const Icon(
+                Icons.auto_graph_rounded,
+                color: AppColors.info,
+              ),
+              title: Text(
+                (res['ml_expense_forecast_context']['source'] ==
+                        'ml_expense_forecast')
+                    ? 'ML Expense Forecast: ${AppFormatters.inr(res['ml_expense_forecast_context']['next_month_predicted_expenses'] as num?, decimals: false)}/mo'
+                    : 'ML Expense Forecast: Insufficient History',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(
+                res['ml_expense_forecast_context']['note']?.toString() ?? '',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (suggestions.isNotEmpty) ...[
           Card(
             color: AppColors.warning.withValues(alpha: 0.12),

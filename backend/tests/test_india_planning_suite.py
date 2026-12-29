@@ -380,4 +380,67 @@ def test_exact_year_wise_timelines_match_terminal_engine_outputs():
     assert abs(ct[-1]["projected_value"] - child["inflation_adjusted_cost"]) <= 10.0
 
 
+def test_ml_model_info_anomaly_review_and_purchase_forecast_context(client: TestClient):
+    uid_hdr = {"Authorization": "Bearer dev:u_ml_audit"}
+    # 1. Model info endpoint exposes real trained categorizer + benchmarks
+    r_info = client.get("/api/v1/ml/model-info", headers=uid_hdr)
+    assert r_info.status_code == 200
+    info = r_info.json()
+    assert info["categorizer_loaded"] is True
+    assert info["categorizer"]["selected_classifier"] == "LogisticRegression"
+    assert info["categorizer"]["holdout_macro_f1"] is not None
+    assert "isolation_forest_benchmark" in info["controlled_benchmarks"]
+
+    # 2. Seed 16 expenses including 1 clear outlier, verify IsolationForest + confirm/dismiss
+    acc = client.post("/api/v1/accounts", headers=uid_hdr, json={"bank_name": "SBI", "nickname": "Main", "opening_balance": 500000}).json()
+    outlier_id = None
+    for i in range(16):
+        amt = 25000 if i == 15 else 400 + (i % 4) * 50
+        txn = client.post(
+            "/api/v1/transactions",
+            headers=uid_hdr,
+            json={
+                "account_id": acc["id"],
+                "transaction_type": "expense",
+                "amount": amt,
+                "category": "Food",
+                "description": f"Food spend {i}",
+                "transaction_date": f"2026-06-{(i % 28) + 1:02d}",
+            },
+        ).json()
+        if i == 15:
+            outlier_id = txn["id"]
+
+    r_an = client.get("/api/v1/analytics", headers=uid_hdr)
+    assert r_an.status_code == 200
+    assert r_an.json()["anomalies"]["method"] == "isolation_forest"
+
+    r_rev = client.post(
+        "/api/v1/analytics/anomalies/review",
+        headers=uid_hdr,
+        json={"transaction_id": outlier_id, "status": "dismissed"},
+    )
+    assert r_rev.status_code == 200
+    r_an2 = client.get("/api/v1/analytics", headers=uid_hdr)
+    ids_after = {item["transaction_id"] for item in r_an2.json()["anomalies"]["items"]}
+    assert outlier_id not in ids_after
+
+    # 3. Purchase optimiser attaches explicit ML forecast metadata (clearly separated)
+    r_opt = client.post(
+        "/api/v1/planner/purchase/optimise",
+        headers=uid_hdr,
+        json={
+            "purchase_purpose": "car",
+            "purchase_price": 800000,
+            "available_capital": 500000,
+            "monthly_income": 90000,
+            "essential_expenses": 30000,
+            "horizon_months": 48,
+        },
+    )
+    assert r_opt.status_code == 200
+    assert "ml_expense_forecast_context" in r_opt.json()
+
+
+
 

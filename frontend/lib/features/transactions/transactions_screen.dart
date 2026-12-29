@@ -519,6 +519,7 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
   String _bankFormat = 'sbi';
   final _passCtrl = TextEditingController();
   Map<String, dynamic>? _parsed;
+  Map<String, dynamic>? _modelInfo;
   bool _busy = false;
   String? _error;
 
@@ -536,13 +537,19 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
 
   Future<void> _loadAccounts() async {
     try {
-      final list =
-          await context.read<AuthController>().api.get('/accounts') as List;
+      final api = context.read<AuthController>().api;
+      final list = await api.get('/accounts') as List;
+      Map<String, dynamic>? info;
+      try {
+        final rawInfo = await api.get('/ml/model-info');
+        if (rawInfo is Map) info = Map<String, dynamic>.from(rawInfo);
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _accounts = List<Map<String, dynamic>>.from(
             list.map((e) => Map<String, dynamic>.from(e as Map)),
           );
+          _modelInfo = info;
           if (_accounts.isNotEmpty) {
             _accountId = _accounts.first['id'].toString();
           }
@@ -850,7 +857,10 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      '${t['transaction_date']} • ${t['suggested_category']}${t['needs_manual_review'] == true ? ' • REVIEW' : ''}${t['is_duplicate'] == true ? ' • DUPLICATE' : ''}',
+                      '${t['transaction_date']} • ${t['suggested_category']}'
+                      '${t['confidence'] != null ? " (${((t['confidence'] as num) * 100).round()}%)" : ""}'
+                      '${t['needs_manual_review'] == true ? ' • REVIEW' : ''}'
+                      '${t['is_duplicate'] == true ? ' • DUPLICATE' : ''}',
                       style: TextStyle(
                         fontSize: 12,
                         color:
@@ -878,6 +888,56 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                 child: const Text('Confirm & Import Selected Transactions'),
               ),
             ],
+          ],
+          if (_modelInfo != null) ...[
+            const SizedBox(height: 14),
+            Card(
+              child: ExpansionTile(
+                leading: const Icon(
+                  Icons.psychology_outlined,
+                  color: AppColors.primary,
+                ),
+                title: const Text(
+                  'ML Categoriser Model Information',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Builder(
+                    builder: (_) {
+                      final cat = _modelInfo!['categorizer'] as Map? ?? {};
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Model: ${cat['model_type'] ?? 'Unavailable'}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          Text(
+                            'Corpus: ${cat['training_corpus_size'] ?? '—'} deduplicated narrations • ${cat['classes_count'] ?? '—'} categories',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          Text(
+                            '5-Fold CV F1: ${cat['cv_5fold_mean_f1'] ?? '—'} • Holdout Acc: ${cat['holdout_accuracy'] ?? '—'} • Unseen Acc: ${cat['unseen_accuracy'] ?? '—'}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            cat['corpus_note']?.toString() ??
+                                'Predictions are confidence-checked; low confidence triggers rules or manual review.',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.mutedLight,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
           ],
         ],
       ),

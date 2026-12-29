@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from pydantic import Field, model_validator
 
 from app.config.settings import Settings, get_settings
+from app.ml_engine.analytics_and_forecast import forecast_expenses
 from app.purchase_planner.break_even_engine import solve_break_even_return
 from app.purchase_planner.cashflow_simulator import (
     ENGINE_VERSION,
@@ -269,6 +270,8 @@ async def optimise_purchase(
     store: BaseStore = Depends(get_store),
 ):
     inp = _build_inputs(payload, store, user.uid)
+    txns = store.list_docs(user.uid, "transactions") if payload.use_actual_user_data else []
+    fc = forecast_expenses(txns, horizon_months=3, profile_monthly_income=inp.monthly_income) if txns else None
     result = optimise_capital_allocation(
         inp,
         priority_weights=payload.priority_weights,
@@ -278,6 +281,25 @@ async def optimise_purchase(
         include_stress=payload.include_stress,
         include_break_even=True,
     )
+    if fc and fc.get("status") == "ok" and fc.get("forecasts"):
+        result["ml_expense_forecast_context"] = {
+            "source": "ml_expense_forecast",
+            "selected_model": fc.get("selected_model"),
+            "months_of_history": fc.get("months_of_history"),
+            "next_month_predicted_expenses": fc["forecasts"][0]["predicted_expenses"],
+            "expected_monthly_surplus": fc["forecasts"][0]["expected_monthly_surplus"],
+            "note": (
+                "ML prediction of future monthly expenses (separate from deterministic loan/investment formulas "
+                "and constraint-based optimisation)."
+            ),
+        }
+    else:
+        result["ml_expense_forecast_context"] = {
+            "source": "insufficient_history",
+            "selected_model": "none",
+            "months_of_history": fc.get("months_of_history", 0) if fc else 0,
+            "note": "Insufficient expense history for ML forecasting; optimisation uses provided/recorded values.",
+        }
     if payload.save_simulation:
         sid = new_id("sim")
         # Compact summary only (never store 360-month arrays in a single Firestore doc)

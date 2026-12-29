@@ -1,0 +1,81 @@
+{
+  "benchmark_note": "Controlled synthetic evaluation benchmarks ONLY (reproducible script output). Never inserted into user accounts and not claimed as real-world fraud accuracy.",
+  "expense_forecasting_benchmarks": [
+    {
+      "pattern": "steady_salaried",
+      "months": 18,
+      "selected_model": "Random Forest Regression",
+      "model_comparison": [
+        {
+          "model": "Moving Average Baseline",
+          "mae": 358.33,
+          "rmse": 420.65
+        },
+        {
+          "model": "Ridge Linear Regression",
+          "mae": 261.51,
+          "rmse": 304.81
+        },
+        {
+          "model": "Random Forest Regression",
+          "mae": 249.32,
+          "rmse": 308.21
+        }
+      ]
+    },
+    {
+      "pattern": "trending_growth",
+      "months": 18,
+      "selected_model": "Ridge Linear Regression",
+      "model_comparison": [
+        {
+          "model": "Moving Average Baseline",
+          "mae": 1837.5,
+          "rmse": 1865.98
+        },
+        {
+          "model": "Ridge Linear Regression",
+          "mae": 1431.62,
+          "rmse": 1497.16
+        },
+        {
+          "model": "Random Forest Regression",
+          "mae": 3539.69,
+          "rmse": 3712.16
+        }
+      ]
+    },
+    {
+      "pattern": "seasonal_festive",
+      "months": 18,
+      "selected_model": "Ridge Linear Regression",
+      "model_comparison": [
+        {
+          "model": "Moving Average Baseline",
+          "mae": 1044.17,
+          "rmse": 1215.52
+        },
+        {
+          "model": "Ridge Linear Regression",
+          "mae": 841.34,
+          "rmse": 876.06
+        },
+        {
+          "model": "Random Forest Regression",
+          "mae": 1071.75,
+          "rmse": 1087.18
+        }
+      ]
+    }
+  ],
+  "isolation_forest_benchmark": {
+    "method": "isolation_forest",
+    "total_transactions": 30,
+    "injected_outliers": 3,
+    "true_positives": 3,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "recall": 1.0,
+    "precision": 1.0
+  }
+}

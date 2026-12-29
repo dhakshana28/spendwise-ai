@@ -696,7 +696,74 @@ async def get_analytics(
     store: BaseStore = Depends(get_store),
 ):
     txns = store.list_docs(user.uid, "transactions")
-    return analyze_spending(txns, months_window=months)
+    review_docs = store.list_docs(user.uid, "anomaly_reviews")
+    reviewed_map = {str(d.get("transaction_id")): str(d.get("status", "pending")) for d in review_docs}
+    return analyze_spending(txns, months_window=months, reviewed_anomalies=reviewed_map)
+
+
+@router.post("/analytics/anomalies/review", tags=["Analytics"])
+async def review_anomaly(
+    payload: dict,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    txn_id = str(payload.get("transaction_id", "")).strip()
+    decision = str(payload.get("status", "")).strip().lower()
+    if not txn_id or decision not in {"confirmed", "dismissed"}:
+        raise HTTPException(status_code=422, detail="Provide valid transaction_id and status ('confirmed' or 'dismissed').")
+    if not store.get_doc(user.uid, "transactions", txn_id):
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    doc = {"id": txn_id, "transaction_id": txn_id, "status": decision}
+    store.set_doc(user.uid, "anomaly_reviews", txn_id, doc)
+    return {"status": "ok", **doc}
+
+
+@router.get("/ml/model-info", tags=["Analytics"])
+async def get_ml_model_info(
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Return actual loaded ML categorizer metrics and controlled benchmark metadata."""
+    import json
+
+    cat = get_categorizer()
+    models_dir = cat.model_path.parent
+    metrics = dict(cat.metrics) if cat.is_loaded else {}
+    if not metrics and (models_dir / "metrics.json").exists():
+        metrics = json.loads((models_dir / "metrics.json").read_text(encoding="utf-8"))
+    benchmarks = {}
+    bench_path = models_dir / "ml_benchmarks.json"
+    if bench_path.exists():
+        benchmarks = json.loads(bench_path.read_text(encoding="utf-8"))
+    return {
+        "categorizer_loaded": cat.is_loaded,
+        "categorizer": {
+            "model_type": metrics.get("model_type"),
+            "selected_classifier": metrics.get("selected_classifier"),
+            "training_corpus_size": metrics.get("training_corpus_size"),
+            "unseen_benchmark_size": metrics.get("unseen_benchmark_size"),
+            "classes_count": len(metrics.get("classes", [])),
+            "holdout_accuracy": metrics.get("holdout_accuracy"),
+            "holdout_weighted_f1": metrics.get("holdout_weighted_f1"),
+            "holdout_macro_f1": metrics.get("holdout_macro_f1"),
+            "unseen_accuracy": metrics.get("unseen_accuracy"),
+            "unseen_weighted_f1": metrics.get("unseen_weighted_f1"),
+            "cv_5fold_mean_f1": metrics.get("cv_5fold_mean_f1"),
+            "cv_5fold_std_f1": metrics.get("cv_5fold_std_f1"),
+            "confidence_policy": metrics.get("confidence_policy"),
+            "corpus_note": metrics.get("corpus_note"),
+        },
+        "forecasting": {
+            "algorithms": ["Moving Average Baseline", "Ridge Linear Regression", "Random Forest Regression"],
+            "evaluation_method": "Chronological 75/25 holdout split (MAE & RMSE)",
+            "min_months_for_ml": 6,
+        },
+        "anomaly_detection": {
+            "algorithm": "Isolation Forest (fallback: IQR rule when < 15 expenses)",
+            "features": ["log1p(amount)", "amount / category_median", "category_frequency_share", "is_weekend"],
+            "min_expenses_for_if": 15,
+        },
+        "controlled_benchmarks": benchmarks,
+    }
 
 
 @router.get("/predictions", tags=["Predictions"])

@@ -58,6 +58,33 @@ class _SpendingAnalyticsScreenState extends State<SpendingAnalyticsScreen> {
     }
   }
 
+  Future<void> _reviewAnomaly(String txnId, String status) async {
+    try {
+      await context.read<AuthController>().api.post(
+        '/analytics/anomalies/review',
+        data: {'transaction_id': txnId, 'status': status},
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              status == 'dismissed'
+                  ? 'Spending alert dismissed.'
+                  : 'Spending alert marked as reviewed.',
+            ),
+          ),
+        );
+        _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -215,17 +242,50 @@ class _SpendingAnalyticsScreenState extends State<SpendingAnalyticsScreen> {
             ...anomItems.map(
               (a) => Card(
                 margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.warning_amber_rounded,
-                    color: AppColors.warning,
-                  ),
-                  title: Text(
-                    '${a['description']} (${AppFormatters.inr(a['amount'] as num?, decimals: false)})',
-                  ),
-                  subtitle: Text(
-                    a['reason'].toString(),
-                    style: const TextStyle(fontSize: 12),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.warning_amber_rounded,
+                          color: AppColors.warning,
+                        ),
+                        title: Text(
+                          '${a['description']} (${AppFormatters.inr(a['amount'] as num?, decimals: false)})',
+                        ),
+                        subtitle: Text(
+                          '${a['reason']}\nScore: ${a['anomaly_score']} • Status: ${a['review_status'] ?? 'pending'}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => _reviewAnomaly(
+                              a['transaction_id'].toString(),
+                              'confirmed',
+                            ),
+                            icon: const Icon(
+                              Icons.check_circle_outline,
+                              size: 17,
+                            ),
+                            label: const Text('Confirm Legit'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => _reviewAnomaly(
+                              a['transaction_id'].toString(),
+                              'dismissed',
+                            ),
+                            icon: const Icon(Icons.close_rounded, size: 17),
+                            label: const Text('Dismiss'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -268,6 +328,7 @@ class ExpenseForecastScreen extends StatefulWidget {
 class _ExpenseForecastScreenState extends State<ExpenseForecastScreen> {
   int _horizon = 3;
   Map<String, dynamic>? _data;
+  Map<String, dynamic>? _modelInfo;
   bool _loading = true;
   String? _error;
 
@@ -283,13 +344,20 @@ class _ExpenseForecastScreenState extends State<ExpenseForecastScreen> {
       _error = null;
     });
     try {
-      final res = await context.read<AuthController>().api.get(
+      final api = context.read<AuthController>().api;
+      final res = await api.get(
         '/predictions',
         query: {'horizon_months': _horizon},
       );
+      Map<String, dynamic>? info;
+      try {
+        final rawInfo = await api.get('/ml/model-info');
+        if (rawInfo is Map) info = Map<String, dynamic>.from(rawInfo);
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _data = Map<String, dynamic>.from(res as Map);
+          _modelInfo = info;
           _loading = false;
         });
       }
@@ -364,10 +432,21 @@ class _ExpenseForecastScreenState extends State<ExpenseForecastScreen> {
                             'Selected Model: ${_data!['selected_model']}',
                           ),
                           subtitle: Text(
-                            'Based on ${_data!['months_of_history']} month(s) of recorded history',
+                            'Based on ${_data!['months_of_history']} month(s) of recorded history'
+                            '${_data!['last_recorded_month'] != null ? " • Latest: ${_data!['last_recorded_month']}" : ""}',
                           ),
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      if (((_data?['historical'] as List?) ?? []).isNotEmpty)
+                        _buildForecastChart(
+                          List<Map<String, dynamic>>.from(
+                            (_data!['historical'] as List).map(
+                              (e) => Map<String, dynamic>.from(e as Map),
+                            ),
+                          ),
+                          forecasts,
+                        ),
                       const SizedBox(height: 12),
                       SectionHeader(title: 'Projected Monthly Expenses'),
                       ...forecasts.map(
@@ -420,6 +499,7 @@ class _ExpenseForecastScreenState extends State<ExpenseForecastScreen> {
                         ),
                       ],
                       const SizedBox(height: 10),
+                      if (_modelInfo != null) _buildModelInfoCard(_modelInfo!),
                       ...limitations.map(
                         (l) => Padding(
                           padding: const EdgeInsets.only(bottom: 8),
@@ -429,6 +509,171 @@ class _ExpenseForecastScreenState extends State<ExpenseForecastScreen> {
                     ],
                   ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildForecastChart(
+    List<Map<String, dynamic>> historical,
+    List<Map<String, dynamic>> forecasts,
+  ) {
+    final histSpots = <FlSpot>[];
+    for (var i = 0; i < historical.length; i++) {
+      histSpots.add(
+        FlSpot(
+          i.toDouble(),
+          ((historical[i]['expenses'] as num?) ?? 0).toDouble(),
+        ),
+      );
+    }
+    final fcSpots = <FlSpot>[];
+    if (histSpots.isNotEmpty) fcSpots.add(histSpots.last);
+    for (var j = 0; j < forecasts.length; j++) {
+      fcSpots.add(
+        FlSpot(
+          (historical.length + j).toDouble(),
+          ((forecasts[j]['predicted_expenses'] as num?) ?? 0).toDouble(),
+        ),
+      );
+    }
+    if (histSpots.length + fcSpots.length < 2) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Historical vs Forecasted Monthly Expenses',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+            ),
+            const SizedBox(height: 4),
+            const Wrap(
+              spacing: 12,
+              children: [
+                Text(
+                  '● Blue: Historical',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.info,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '● Amber: ML Forecast',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.warning,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 175,
+              child: LineChart(
+                LineChartData(
+                  gridData: const FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                  ),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 50,
+                        getTitlesWidget: (v, _) => Text(
+                          AppFormatters.compactInr(v),
+                          style: const TextStyle(fontSize: 9.5),
+                        ),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        getTitlesWidget: (v, _) => Text(
+                          'M${v.round() + 1}',
+                          style: const TextStyle(fontSize: 9.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                  lineBarsData: [
+                    if (histSpots.length >= 2)
+                      LineChartBarData(
+                        spots: histSpots,
+                        isCurved: true,
+                        color: AppColors.info,
+                        barWidth: 2.4,
+                        dotData: const FlDotData(show: false),
+                      ),
+                    if (fcSpots.length >= 2)
+                      LineChartBarData(
+                        spots: fcSpots,
+                        isCurved: true,
+                        color: AppColors.warning,
+                        barWidth: 2.4,
+                        dashArray: const [6, 4],
+                        dotData: const FlDotData(show: true),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModelInfoCard(Map<String, dynamic> info) {
+    final cat = info['categorizer'] as Map? ?? {};
+    final fc = info['forecasting'] as Map? ?? {};
+    final anom = info['anomaly_detection'] as Map? ?? {};
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ExpansionTile(
+        leading: const Icon(
+          Icons.info_outline_rounded,
+          color: AppColors.primary,
+        ),
+        title: const Text(
+          'Model Information (Actual ML Metadata)',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Forecasting: ${(fc['algorithms'] as List? ?? []).join(', ')} • ${fc['evaluation_method'] ?? ''}',
+            style: const TextStyle(fontSize: 12, height: 1.35),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Anomaly Detection: ${anom['algorithm'] ?? ''} (min ${anom['min_expenses_for_if'] ?? 15} expenses)',
+            style: const TextStyle(fontSize: 12, height: 1.35),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Categoriser: ${cat['model_type'] ?? 'Unavailable'} • Corpus: ${cat['training_corpus_size'] ?? '—'} unique narrations • 5-Fold CV F1: ${cat['cv_5fold_mean_f1'] ?? '—'} • Holdout Acc: ${cat['holdout_accuracy'] ?? '—'}',
+            style: const TextStyle(fontSize: 12, height: 1.35),
+          ),
+          if (cat['corpus_note'] != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              cat['corpus_note'].toString(),
+              style: const TextStyle(fontSize: 11, color: AppColors.mutedLight),
+            ),
+          ],
         ],
       ),
     );

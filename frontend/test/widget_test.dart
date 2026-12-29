@@ -16,6 +16,7 @@ import 'package:spendwise_ai/core/utils/formatters.dart';
 import 'package:spendwise_ai/core/utils/user_data_cache.dart';
 import 'package:spendwise_ai/core/validators/validators.dart';
 import 'package:spendwise_ai/features/accounts/accounts_screen.dart';
+import 'package:spendwise_ai/features/analytics/analytics_screens.dart';
 import 'package:spendwise_ai/features/assistant/assistant_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
@@ -1732,6 +1733,109 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('இதன் பொருள்'), findsOneWidget);
         expect(find.text('AI மூலம் விளக்கவும்'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'ExpenseForecastScreen shows chart, selected model, MAE/RMSE & expandable Model Information',
+      (tester) async {
+        final api = _buildMockApi(
+          responder: (path) {
+            if (path.contains('/ml/model-info')) {
+              return {
+                'categorizer': {
+                  'model_type':
+                      'FeatureUnion(word+char TF-IDF) + LogisticRegression',
+                  'training_corpus_size': 553,
+                  'cv_5fold_mean_f1': 0.8497,
+                  'holdout_accuracy': 0.8058,
+                  'corpus_note': 'Template corpus strictly for ML.',
+                },
+                'forecasting': {
+                  'algorithms': [
+                    'Moving Average Baseline',
+                    'Ridge Linear Regression',
+                    'Random Forest Regression',
+                  ],
+                  'evaluation_method': 'Chronological 75/25 holdout split',
+                },
+                'anomaly_detection': {
+                  'algorithm': 'Isolation Forest',
+                  'min_expenses_for_if': 15,
+                },
+              };
+            }
+            return {
+              'status': 'ok',
+              'selected_model': 'Ridge Linear Regression',
+              'months_of_history': 8,
+              'last_recorded_month': '2026-11',
+              'historical': [
+                {'month': '2026-09', 'expenses': 32000.0},
+                {'month': '2026-10', 'expenses': 34000.0},
+                {'month': '2026-11', 'expenses': 33500.0},
+              ],
+              'forecasts': [
+                {
+                  'month': '2026-12',
+                  'predicted_expenses': 34500.0,
+                  'lower_bound': 32000.0,
+                  'upper_bound': 37000.0,
+                  'expected_monthly_surplus': 45500.0,
+                },
+              ],
+              'model_comparison': [
+                {
+                  'model': 'Ridge Linear Regression',
+                  'mae': 841.34,
+                  'rmse': 876.06,
+                },
+                {
+                  'model': 'Moving Average Baseline',
+                  'mae': 1044.17,
+                  'rmse': 1215.52,
+                },
+              ],
+              'limitations': ['Forecasts assume similar future patterns.'],
+            };
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_fc',
+          email: 'fc@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const ExpenseForecastScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Ridge Linear Regression'),
+          findsAtLeastNWidgets(1),
+        );
+        expect(
+          find.text('Historical vs Forecasted Monthly Expenses'),
+          findsOneWidget,
+        );
+        await tester.scrollUntilVisible(
+          find.text('Model Information (Actual ML Metadata)'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(
+          find.text('Model Information (Actual ML Metadata)'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Model Information (Actual ML Metadata)'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('553'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
