@@ -14,6 +14,7 @@ import '../../core/utils/user_data_cache.dart';
 import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../../shared/widgets/slider_number_field.dart';
 import 'financial_education_widgets.dart';
 
 /// 7-step Smart Purchase & Wealth Planner (Core MCA Research Module).
@@ -979,24 +980,23 @@ class _SmartPurchasePlannerScreenState
           ),
         ),
         const SizedBox(height: 10),
-        TextField(
+        SliderNumberField(
+          label: 'Purchase Price (INR) *',
           controller: _priceCtrl,
-          keyboardType: TextInputType.number,
+          min: 50000,
+          max: 10000000,
+          step: 25000,
+          prefixText: '₹ ',
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Purchase Price (INR) *',
-            prefixText: '₹ ',
-          ),
         ),
-        const SizedBox(height: 10),
-        TextField(
+        SliderNumberField(
+          label: 'Extra Costs (Registration, Insurance, Tax) — Optional',
           controller: _extraCostCtrl,
-          keyboardType: TextInputType.number,
+          min: 0,
+          max: 1500000,
+          step: 10000,
+          prefixText: '₹ ',
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Extra Costs (Registration, Insurance, Tax) — Optional',
-            prefixText: '₹ ',
-          ),
         ),
         const SizedBox(height: 8),
         Card(
@@ -1028,25 +1028,25 @@ class _SmartPurchasePlannerScreenState
           ),
         ),
         const SizedBox(height: 10),
-        TextField(
+        SliderNumberField(
+          label: 'Monthly Maintenance / Running Cost (Optional)',
           controller: _maintCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Monthly Maintenance / Running Cost (Optional)',
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 50000,
+          step: 500,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        if (isAdv || _purpose == 'house' || _purpose == 'land') ...[
-          const SizedBox(height: 10),
-          TextField(
+        if (isAdv || _purpose == 'house' || _purpose == 'land')
+          SliderNumberField(
+            label: 'Monthly Rent Saved (if buying a home)',
             controller: _rentSavedCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Monthly Rent Saved (if buying a home)',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 150000,
+            step: 1000,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
-        ],
         if (isAdv) ...[
           const SizedBox(height: 10),
           TextField(
@@ -1263,58 +1263,59 @@ class _SmartPurchasePlannerScreenState
           ],
         ] else ...[
           const SizedBox(height: 8),
-          TextField(
+          SliderNumberField(
+            label: 'Eligible Available Capital (INR)',
             controller: _availCapCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Eligible Available Capital (INR)',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 10000000,
+            step: 25000,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
-          TextField(
+          SliderNumberField(
+            label: 'Monthly Income (INR)',
             controller: _incomeCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Monthly Income (INR)',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 500000,
+            step: 5000,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
-          TextField(
+          SliderNumberField(
+            label: 'Essential Monthly Expenses',
             controller: _essExpCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Essential Monthly Expenses',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 300000,
+            step: 2500,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
-          TextField(
+          SliderNumberField(
+            label: 'Discretionary Monthly Expenses',
             controller: _discExpCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Discretionary Monthly Expenses',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 200000,
+            step: 2500,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
-          TextField(
+          SliderNumberField(
+            label: 'Existing EMIs',
             controller: _existingEmiCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Existing EMIs',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 200000,
+            step: 2500,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 10),
-          TextField(
+          SliderNumberField(
+            label: 'Protected Emergency Reserve',
             controller: _emReqCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Protected Emergency Reserve',
-              prefixText: '₹ ',
-            ),
+            min: 0,
+            max: 2000000,
+            step: 25000,
+            prefixText: '₹ ',
+            onChanged: (_) => setState(() {}),
           ),
         ],
       ],
@@ -1465,12 +1466,16 @@ class _SmartPurchasePlannerScreenState
           onChanged: (v) => setState(() => _loanType = v!),
         ),
         const SizedBox(height: 10),
-        TextField(
+        SliderNumberField(
+          label: 'Expected Yearly Interest Rate (%)',
           controller: _loanRateCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Expected Yearly Interest Rate (%)',
-          ),
+          min: 0,
+          max: 24,
+          step: 0.1,
+          decimals: 1,
+          suffixText: '%',
+          infoTermKey: 'apr',
+          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 12),
         Text(
@@ -1610,60 +1615,51 @@ class _SmartPurchasePlannerScreenState
           ),
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _fdRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'FD Rate (%)',
-                  suffixIcon: FinancialInfoButton(termKey: 'fd', size: 16),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _rdRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'RD Rate (%)',
-                  suffixIcon: FinancialInfoButton(termKey: 'rd', size: 16),
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: 'FD Rate (%)',
+          controller: _fdRateCtrl,
+          min: 0,
+          max: 14,
+          step: 0.25,
+          decimals: 2,
+          suffixText: '%',
+          infoTermKey: 'fd',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _eqReturnCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Equity Return (%)',
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _swpReturnCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'SWP Return (%)'),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: 'RD Rate (%)',
+          controller: _rdRateCtrl,
+          min: 0,
+          max: 14,
+          step: 0.25,
+          decimals: 2,
+          suffixText: '%',
+          infoTermKey: 'rd',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: 'Assumed Equity Return (%) — non-guaranteed',
+          controller: _eqReturnCtrl,
+          min: -10,
+          max: 24,
+          step: 0.5,
+          decimals: 1,
+          signed: true,
+          suffixText: '%',
+          infoTermKey: 'sip',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: 'Assumed SWP Return (%) — non-guaranteed',
+          controller: _swpReturnCtrl,
+          min: -10,
+          max: 20,
+          step: 0.5,
+          decimals: 1,
+          signed: true,
+          suffixText: '%',
+          infoTermKey: 'swp',
+          onChanged: (_) => setState(() {}),
         ),
         if (isAdv)
           advSection

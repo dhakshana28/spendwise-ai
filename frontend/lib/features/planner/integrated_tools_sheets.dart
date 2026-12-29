@@ -8,6 +8,7 @@ import '../../core/validators/validators.dart';
 import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../../shared/widgets/slider_number_field.dart';
 import 'financial_education_widgets.dart';
 
 /// Integrated bottom sheets invoked from existing Accounts, Loan Planner, and Goals screens.
@@ -430,59 +431,54 @@ class _AutoSweepSheetState extends State<_AutoSweepSheet> {
           ),
           const SizedBox(height: 8),
         ],
-        TextField(
+        SliderNumberField(
+          label: 'Selected Account Balance (INR)',
           controller: _balCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Selected Account Balance (INR)',
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 2000000,
+          step: 10000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: 'Keep Ready in Savings (Threshold)',
           controller: _threshCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Keep Ready in Savings (Threshold)',
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 500000,
+          step: 5000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _savRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Savings Rate (%)',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _fdRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'FD Rate (%)'),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: 'Savings Account Interest Rate (%)',
+          controller: _savRateCtrl,
+          min: 0,
+          max: 10,
+          step: 0.25,
+          decimals: 2,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: 'FD Interest Rate (%)',
+          controller: _fdRateCtrl,
+          min: 0,
+          max: 12,
+          step: 0.25,
+          decimals: 2,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: 'Possible Early Withdrawal (Optional)',
           controller: _revCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Possible Early Withdrawal (Optional)',
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 500000,
+          step: 5000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         FilledButton(
           onPressed: _busy ? null : _run,
           child: Text(_busy ? 'Simulating...' : 'Simulate Auto-Sweep (1 Year)'),
@@ -617,47 +613,45 @@ class _FlatVsReducingSheetState extends State<_FlatVsReducingSheet> {
       title: 'Flat vs Reducing Rate (True APR)',
       termKey: 'apr',
       children: [
-        TextField(
+        SliderNumberField(
+          label: 'How much money will you borrow?',
           controller: _pCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'How much money will you borrow?',
-            prefixText: '₹ ',
-          ),
+          min: 25000,
+          max: 5000000,
+          step: 25000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _rCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'Stated Rate (%)'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _tCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Months'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _fCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'Fee (%)'),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: 'Stated Yearly Interest Rate (%)',
+          controller: _rCtrl,
+          min: 0,
+          max: 30,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        SliderNumberField(
+          label: 'Repayment Period (Months)',
+          controller: _tCtrl,
+          min: 6,
+          max: 120,
+          step: 6,
+          suffixText: ' mo',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: 'Processing Fee (%)',
+          controller: _fCtrl,
+          min: 0,
+          max: 5,
+          step: 0.25,
+          decimals: 2,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 6),
         FilledButton(
           onPressed: _busy ? null : _compare,
           child: Text(_busy ? 'Comparing...' : 'Compare True Borrowing Cost'),
@@ -823,49 +817,44 @@ class _CreditCardSheetState extends State<_CreditCardSheet> {
       title: 'Credit Card Debt Payoff',
       termKey: 'credit_card_debt',
       children: [
-        TextField(
+        SliderNumberField(
+          label: 'Unpaid Card Balance (INR)',
           controller: _balCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Unpaid Card Balance (INR)',
-            prefixText: '₹ ',
-          ),
+          min: 1000,
+          max: 500000,
+          step: 1000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: 'Monthly Card Interest Rate (%)',
           controller: _rateCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Monthly Card Interest Rate (%)',
-          ),
+          min: 0,
+          max: 6,
+          step: 0.1,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _fixCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Fixed Monthly Pay',
-                  prefixText: '₹ ',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _extraCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Extra Monthly Pay',
-                  prefixText: '₹ ',
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: 'Fixed Monthly Payment (INR)',
+          controller: _fixCtrl,
+          min: 500,
+          max: 100000,
+          step: 500,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        SliderNumberField(
+          label: 'Extra Monthly Payment (INR)',
+          controller: _extraCtrl,
+          min: 0,
+          max: 50000,
+          step: 500,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 6),
         FilledButton(
           onPressed: _busy ? null : _run,
           child: Text(_busy ? 'Analysing...' : 'Analyse Debt Payoff'),
@@ -1100,125 +1089,98 @@ class _RetirementSheetState extends State<_RetirementSheet> {
           onSelectionChanged: (s) => setState(() => _empType = s.first),
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _ageCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retAge'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _retCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retRetireAge'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _lifeCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retLifeExp'),
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retAge'),
+          controller: _ageCtrl,
+          min: 18,
+          max: 75,
+          step: 1,
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retRetireAge'),
+          controller: _retCtrl,
+          min: 30,
+          max: 80,
+          step: 1,
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retLifeExp'),
+          controller: _lifeCtrl,
+          min: 50,
+          max: 100,
+          step: 1,
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retExpToday'),
           controller: _expCtrl,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: AppStrings.t(lang, 'retExpToday'),
-            prefixText: '₹ ',
-          ),
+          min: 5000,
+          max: 300000,
+          step: 2500,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retExistingSav'),
           controller: _savCtrl,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: AppStrings.t(lang, 'retExistingSav'),
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 10000000,
+          step: 50000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _infCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retInflation'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _preCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retPreRet'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _postCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retPostRet'),
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retInflation'),
+          controller: _infCtrl,
+          min: 0,
+          max: 15,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _pensionCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retPension'),
-                  prefixText: '₹ ',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _salGrowthCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'retIncomeGrowth'),
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retPreRet'),
+          controller: _preCtrl,
+          min: 0,
+          max: 18,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retPostRet'),
+          controller: _postCtrl,
+          min: 0,
+          max: 14,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retPension'),
+          controller: _pensionCtrl,
+          min: 0,
+          max: 150000,
+          step: 2500,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'retIncomeGrowth'),
+          controller: _salGrowthCtrl,
+          min: 0,
+          max: 20,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 6),
         FilledButton(
           onPressed: _busy ? null : _calc,
           child: Text(_busy ? '...' : AppStrings.t(lang, 'retCalcBtn')),
@@ -1443,85 +1405,70 @@ class _ChildGoalSheetState extends State<_ChildGoalSheet> {
           onChanged: (v) => setState(() => _riskPref = v!),
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _ageCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'childAge'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _targetAgeCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'childTargetAge'),
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childAge'),
+          controller: _ageCtrl,
+          min: 0,
+          max: 25,
+          step: 1,
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childTargetAge'),
+          controller: _targetAgeCtrl,
+          min: 5,
+          max: 35,
+          step: 1,
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childCostToday'),
           controller: _costCtrl,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: AppStrings.t(lang, 'childCostToday'),
-            prefixText: '₹ ',
-          ),
+          min: 50000,
+          max: 10000000,
+          step: 50000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childSavedSoFar'),
           controller: _savCtrl,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: AppStrings.t(lang, 'childSavedSoFar'),
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 5000000,
+          step: 25000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _infCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'childInfl'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _retCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: AppStrings.t(lang, 'childReturn'),
-                ),
-              ),
-            ),
-          ],
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childInfl'),
+          controller: _infCtrl,
+          min: 0,
+          max: 15,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        TextField(
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childReturn'),
+          controller: _retCtrl,
+          min: 0,
+          max: 18,
+          step: 0.5,
+          decimals: 1,
+          suffixText: '%',
+          onChanged: (_) => setState(() {}),
+        ),
+        SliderNumberField(
+          label: AppStrings.t(lang, 'childMonthlySpare'),
           controller: _capCtrl,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: AppStrings.t(lang, 'childMonthlySpare'),
-            prefixText: '₹ ',
-          ),
+          min: 0,
+          max: 100000,
+          step: 1000,
+          prefixText: '₹ ',
+          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         FilledButton(
           onPressed: _busy ? null : _calc,
           child: Text(_busy ? '...' : AppStrings.t(lang, 'childCalcBtn')),

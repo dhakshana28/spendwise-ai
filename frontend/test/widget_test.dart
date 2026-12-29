@@ -982,6 +982,8 @@ void main() {
             220,
             scrollable: listScroll,
           );
+          await tester.ensureVisible(find.text(label));
+          await tester.pumpAndSettle();
           await tester.tap(find.text(label));
           await tester.pumpAndSettle();
         }
@@ -1411,8 +1413,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Select Bank Account'), findsOneWidget);
         expect(find.text('200000'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Simulate Auto-Sweep (1 Year)'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.text('Simulate Auto-Sweep (1 Year)'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Simulate Auto-Sweep (1 Year)'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Potential sweep to FD'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Potential sweep to FD'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -1999,6 +2013,73 @@ void main() {
         slider.onChanged?.call(1);
         await tester.pumpAndSettle();
         expect(find.text('Inspect Year: 2'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'StressTestingScreen renders synchronized SliderNumberField controls cleanly on 360dp dark mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'risk_status': 'Moderate',
+            'sustainable': true,
+            'financial_survival_months': 12,
+            'duration_months': 12,
+            'worst_stressed_monthly_surplus': 5000.0,
+            'total_cash_flow_shortage': 0.0,
+            'ending_emergency_fund_baseline': 300000.0,
+            'ending_emergency_fund_stressed': 180000.0,
+            'revised_investment_corpus': 400000.0,
+            'baseline_series': [
+              {'month': 1, 'emergency_fund': 250000.0},
+              {'month': 12, 'emergency_fund': 300000.0},
+            ],
+            'stressed_series': [
+              {'month': 1, 'emergency_fund': 220000.0},
+              {'month': 12, 'emergency_fund': 180000.0},
+            ],
+            'disclaimer': 'Simulated stress test only.',
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_st',
+          email: 'st@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const StressTestingScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(SliderNumberField), findsNWidgets(6));
+        await tester.scrollUntilVisible(
+          find.text('Run 12-Month Stress Simulation'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.text('Run 12-Month Stress Simulation'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Run 12-Month Stress Simulation'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Baseline vs Stressed Emergency Fund'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.text('Baseline vs Stressed Emergency Fund'),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );

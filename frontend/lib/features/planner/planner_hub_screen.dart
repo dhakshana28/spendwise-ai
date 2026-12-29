@@ -1857,17 +1857,63 @@ class StressTestingScreen extends StatefulWidget {
 }
 
 class _StressTestingScreenState extends State<StressTestingScreen> {
-  double _salaryCut = 20;
-  double _jobLossMonths = 0;
-  double _expJump = 15;
-  double _medical = 50000;
-  double _rateHike = 1.5;
-  double _marketLoss = 20;
+  final _salCutCtrl = TextEditingController(text: '20');
+  final _jobLossCtrl = TextEditingController(text: '0');
+  final _expJumpCtrl = TextEditingController(text: '15');
+  final _medCtrl = TextEditingController(text: '50000');
+  final _rateHikeCtrl = TextEditingController(text: '1.5');
+  final _mktLossCtrl = TextEditingController(text: '20');
   Map<String, dynamic>? _res;
   bool _busy = false;
   String? _error;
+  Timer? _debounce;
+  int _reqSeq = 0;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _salCutCtrl.dispose();
+    _jobLossCtrl.dispose();
+    _expJumpCtrl.dispose();
+    _medCtrl.dispose();
+    _rateHikeCtrl.dispose();
+    _mktLossCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scheduleRun() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) _run();
+    });
+  }
 
   Future<void> _run() async {
+    final sal = (AppValidators.parseFiniteAmount(_salCutCtrl.text) ?? 0).clamp(
+      0.0,
+      100.0,
+    );
+    final jl = (AppValidators.parseFiniteAmount(_jobLossCtrl.text) ?? 0).clamp(
+      0.0,
+      12.0,
+    );
+    final ej = (AppValidators.parseFiniteAmount(_expJumpCtrl.text) ?? 0).clamp(
+      0.0,
+      200.0,
+    );
+    final med = (AppValidators.parseFiniteAmount(_medCtrl.text) ?? 0).clamp(
+      0.0,
+      10000000.0,
+    );
+    final rh = (AppValidators.parseFiniteAmount(_rateHikeCtrl.text) ?? 0).clamp(
+      0.0,
+      15.0,
+    );
+    final ml = (AppValidators.parseFiniteAmount(_mktLossCtrl.text) ?? 0).clamp(
+      0.0,
+      90.0,
+    );
+    final seq = ++_reqSeq;
     setState(() {
       _busy = true;
       _error = null;
@@ -1878,26 +1924,26 @@ class _StressTestingScreenState extends State<StressTestingScreen> {
         data: {
           'name': 'Custom Stress Test',
           'duration_months': 12,
-          'salary_reduction_percent': _salaryCut,
-          'job_loss_months': _jobLossMonths.round(),
-          'expense_increase_percent': _expJump,
-          'medical_emergency_amount': _medical,
-          'floating_rate_increase_pct': _rateHike,
-          'market_loss_percent': _marketLoss,
+          'salary_reduction_percent': sal,
+          'job_loss_months': jl.round(),
+          'expense_increase_percent': ej,
+          'medical_emergency_amount': med,
+          'floating_rate_increase_pct': rh,
+          'market_loss_percent': ml,
         },
       );
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _res = Map<String, dynamic>.from(res as Map);
-          _busy = false;
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _busy = false;
-        });
+      if (mounted && seq == _reqSeq) {
+        setState(() => _error = e.toString());
+      }
+    } finally {
+      if (mounted && seq == _reqSeq) {
+        setState(() => _busy = false);
       }
     }
   }
@@ -1909,61 +1955,90 @@ class _StressTestingScreenState extends State<StressTestingScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          _slider(
-            'Salary Reduction',
-            _salaryCut,
-            0,
-            100,
-            '${_salaryCut.round()}%',
-            (v) => setState(() => _salaryCut = v),
+          SliderNumberField(
+            label: 'Salary Reduction (%)',
+            controller: _salCutCtrl,
+            min: 0,
+            max: 100,
+            step: 5,
+            suffixText: '%',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleRun();
+            },
           ),
-          _slider(
-            'Job Loss Duration',
-            _jobLossMonths,
-            0,
-            12,
-            '${_jobLossMonths.round()} mo',
-            (v) => setState(() => _jobLossMonths = v),
+          SliderNumberField(
+            label: 'Job Loss Duration (months)',
+            controller: _jobLossCtrl,
+            min: 0,
+            max: 12,
+            step: 1,
+            suffixText: ' mo',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleRun();
+            },
           ),
-          _slider(
-            'Expense Increase',
-            _expJump,
-            0,
-            100,
-            '${_expJump.round()}%',
-            (v) => setState(() => _expJump = v),
+          SliderNumberField(
+            label: 'Expense Increase (%)',
+            controller: _expJumpCtrl,
+            min: 0,
+            max: 100,
+            step: 5,
+            suffixText: '%',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleRun();
+            },
           ),
-          _slider(
-            'Medical Emergency',
-            _medical,
-            0,
-            500000,
-            AppFormatters.compactInr(_medical),
-            (v) => setState(() => _medical = v),
+          SliderNumberField(
+            label: 'Medical Emergency (INR)',
+            controller: _medCtrl,
+            min: 0,
+            max: 500000,
+            step: 10000,
+            prefixText: '₹ ',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleRun();
+            },
           ),
-          _slider(
-            'Market Loss',
-            _marketLoss,
-            0,
-            60,
-            '${_marketLoss.round()}%',
-            (v) => setState(() => _marketLoss = v),
+          SliderNumberField(
+            label: 'Market Loss (%)',
+            controller: _mktLossCtrl,
+            min: 0,
+            max: 60,
+            step: 5,
+            suffixText: '%',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleRun();
+            },
           ),
-          _slider(
-            'Floating Loan Rate Hike',
-            _rateHike,
-            0,
-            6,
-            '+${_rateHike.toStringAsFixed(1)}%',
-            (v) => setState(() => _rateHike = v),
+          SliderNumberField(
+            label: 'Floating Loan Rate Hike (%)',
+            controller: _rateHikeCtrl,
+            min: 0,
+            max: 6,
+            step: 0.25,
+            decimals: 2,
+            suffixText: '%',
+            onChanged: (_) {
+              setState(() {});
+              _scheduleRun();
+            },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           FilledButton(
             onPressed: _busy ? null : _run,
             child: Text(
               _busy ? 'Simulating...' : 'Run 12-Month Stress Simulation',
             ),
           ),
+          if (_busy && _res != null) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(minHeight: 3),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 10),
             Text(_error!, style: const TextStyle(color: AppColors.expense)),
@@ -2040,6 +2115,22 @@ class _StressTestingScreenState extends State<StressTestingScreen> {
                         height: 190,
                         child: LineChart(
                           LineChartData(
+                            lineTouchData: LineTouchData(
+                              touchTooltipData: LineTouchTooltipData(
+                                getTooltipItems: (items) => items
+                                    .map(
+                                      (s) => LineTooltipItem(
+                                        'M${s.x.round()}: ${AppFormatters.compactInr(s.y)}',
+                                        const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
                             gridData: const FlGridData(
                               show: true,
                               drawVerticalLine: false,
@@ -2115,35 +2206,6 @@ class _StressTestingScreenState extends State<StressTestingScreen> {
           ],
         ],
       ),
-    );
-  }
-
-  Widget _slider(
-    String label,
-    double val,
-    double min,
-    double max,
-    String display,
-    ValueChanged<double> onChanged,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text(
-              display,
-              style: const TextStyle(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
-        Slider(value: val, min: min, max: max, onChanged: onChanged),
-      ],
     );
   }
 }
