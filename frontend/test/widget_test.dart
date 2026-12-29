@@ -2120,8 +2120,16 @@ void main() {
           email: 'sts@example.com',
         );
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.dark(),
               home: const SafeToSpendScreen(),
@@ -2176,8 +2184,16 @@ void main() {
           email: 'bgt@example.com',
         );
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.light(),
               home: const BudgetPlannerScreen(),
@@ -2218,6 +2234,17 @@ void main() {
                 'event_type': 'inferred_recurring',
                 'confidence': 0.85,
               },
+              {
+                'id': 'cal_rent_1',
+                'event_key': 'custom_cal_rent_1_2026-12',
+                'title': 'House Rent',
+                'direction': 'outflow',
+                'amount': 18000.0,
+                'event_date': '2026-12-05',
+                'event_type': 'confirmed',
+                'source': 'user_confirmed',
+                'confidence': 1.0,
+              },
             ],
             'disclaimer': 'Inferred events never auto-create transactions.',
           },
@@ -2228,8 +2255,16 @@ void main() {
           email: 'cal@example.com',
         );
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.dark(),
               home: const FinancialCalendarScreen(),
@@ -2239,6 +2274,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Daily Projected Balance'), findsOneWidget);
         expect(find.text('Confirm'), findsOneWidget);
+        expect(find.text('Reschedule'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Edit'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Edit'), findsOneWidget);
+        expect(find.text('Delete'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -2282,8 +2325,16 @@ void main() {
           email: 'pr@example.com',
         );
         await tester.pumpWidget(
-          ChangeNotifierProvider<AuthController>.value(
-            value: auth,
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
             child: MaterialApp(
               theme: AppTheme.dark(),
               home: const PortfolioRiskScreen(),
@@ -2294,6 +2345,135 @@ void main() {
         expect(find.text('High Concentration'), findsOneWidget);
         expect(find.text('Risk & Concentration Flags'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Modules 12–15 render Tamil localisation cleanly on 360dp dark mode with zero overflows',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (path) {
+            if (path.contains('/safe-to-spend')) {
+              return {
+                'available_liquid_cash': 250000.0,
+                'safe_to_spend_today': 2100.0,
+                'remaining_weekly_capacity': 14700.0,
+                'remaining_monthly_capacity': 31500.0,
+                'until_next_payday_capacity': 31500.0,
+                'days_to_payday': 15,
+                'projected_shortfall': 0.0,
+                'summary_message': 'Available.',
+                'reserved_breakdown': [],
+                'disclaimer': 'Estimate only.',
+              };
+            }
+            if (path.contains('/budgets')) {
+              return {
+                'has_saved_budget': true,
+                'month': '2026-12',
+                'total_budget': 30000.0,
+                'total_spent': 15000.0,
+                'remaining_budget': 15000.0,
+                'estimated_month_end_spend': 25000.0,
+                'categories': [
+                  {
+                    'category': 'Food',
+                    'limit': 10000.0,
+                    'spent': 5000.0,
+                    'utilization_pct': 50.0,
+                    'estimated_month_end_spend': 8000.0,
+                    'status': 'on_track',
+                  },
+                ],
+                'alerts': [],
+              };
+            }
+            if (path.contains('/calendar')) {
+              return {
+                'month': '2026-12',
+                'total_inflows': 60000.0,
+                'total_outflows': 25000.0,
+                'shortfall_dates': [],
+                'daily_projection': [
+                  {'day': 1, 'projected_balance': 60000.0},
+                  {'day': 15, 'projected_balance': 35000.0},
+                ],
+                'events': [
+                  {
+                    'id': 'c1',
+                    'event_key': 'custom_c1_2026-12',
+                    'title': 'Salary',
+                    'direction': 'inflow',
+                    'amount': 60000.0,
+                    'event_date': '2026-12-01',
+                    'event_type': 'confirmed',
+                    'source': 'user_confirmed',
+                    'confidence': 1.0,
+                  },
+                ],
+                'disclaimer': 'Note.',
+              };
+            }
+            return {
+              'has_portfolio': true,
+              'total_portfolio_value': 500000.0,
+              'overall_risk_label': 'Moderate Risk',
+              'liquidity_ratio_pct': 60.0,
+              'hhi_concentration_index': 5000.0,
+              'allocation': [
+                {'category': 'stocks', 'value': 250000.0, 'percentage': 50.0},
+                {'category': 'ppf', 'value': 250000.0, 'percentage': 50.0},
+              ],
+              'risk_flags': [],
+              'stress_simulation': {
+                'stressed_portfolio_value': 450000.0,
+                'estimated_impact': -50000.0,
+                'inflation_adjusted_1y_value': 424528.0,
+              },
+              'methodology_note': 'Rule-based.',
+            };
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_ta_intel',
+          email: 'ta@example.com',
+        );
+        final exp = ExperienceController(
+          initialAdvanced: false,
+          initialLanguage: 'ta',
+        );
+
+        Future<void> pump(Widget screen) async {
+          await tester.pumpWidget(
+            MultiProvider(
+              providers: [
+                ChangeNotifierProvider<AuthController>.value(value: auth),
+                ChangeNotifierProvider<ExperienceController>.value(value: exp),
+              ],
+              child: MaterialApp(theme: AppTheme.dark(), home: screen),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        await pump(const SafeToSpendScreen());
+        expect(find.text('AI பாதுகாப்பான செலவு'), findsOneWidget);
+
+        await pump(const BudgetPlannerScreen());
+        expect(find.text('நுண்ணறிவு பட்ஜெட் திட்டமிடல்'), findsOneWidget);
+
+        await pump(const FinancialCalendarScreen());
+        expect(find.text('கணிப்பு நிதி நாட்காட்டி'), findsOneWidget);
+        expect(find.text('திருத்து'), findsOneWidget);
+
+        await pump(const PortfolioRiskScreen());
+        expect(find.text('முதலீட்டு அபாய பகுப்பாய்வு'), findsOneWidget);
       },
     );
   });

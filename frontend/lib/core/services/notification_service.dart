@@ -37,6 +37,7 @@ class NotificationService {
 
   static String _sentKey(String uid) => 'sw_notified_ids_$uid';
   static String _schedIdsKey(String uid) => 'sw_scheduled_ids_$uid';
+  static String _calSchedIdsKey(String uid) => 'sw_cal_scheduled_ids_$uid';
 
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
@@ -115,13 +116,14 @@ class NotificationService {
     return fired;
   }
 
-  /// Schedules Android local reminders for EMIs, recurring transactions, and goals.
+  /// Schedules Android local reminders for EMIs, recurring transactions, goals, and confirmed calendar events.
   /// Replaces previous scheduled IDs for [uid] cleanly to prevent duplicates.
   Future<int> syncScheduledReminders({
     required String? uid,
     required List<Map<String, dynamic>> liabilities,
     required List<Map<String, dynamic>> recurringTransactions,
     required List<Map<String, dynamic>> goals,
+    List<Map<String, dynamic>> calendarEvents = const [],
     Map<String, dynamic>? prefs,
   }) async {
     if (!_initialized || uid == null || uid.isEmpty) return 0;
@@ -312,6 +314,112 @@ class NotificationService {
     if (scheduledIds.isNotEmpty) {
       await sp.setStringList(_schedIdsKey(uid), scheduledIds);
     }
+    if (calendarEvents.isNotEmpty) {
+      final calCount = await syncCalendarReminders(
+        uid: uid,
+        calendarEvents: calendarEvents,
+        prefs: prefs,
+      );
+      return scheduledIds.length + calCount;
+    }
+    return scheduledIds.length;
+  }
+
+  /// Schedules reminders ONLY for user-confirmed custom calendar events (never duplicates EMI/goal alerts).
+  /// Uses a dedicated SharedPreferences key so updating the calendar never cancels EMI/goal schedules.
+  Future<int> syncCalendarReminders({
+    required String? uid,
+    required List<Map<String, dynamic>> calendarEvents,
+    Map<String, dynamic>? prefs,
+  }) async {
+    if (!_initialized || uid == null || uid.isEmpty) return 0;
+    final sp = await SharedPreferences.getInstance();
+
+    final oldIds = sp.getStringList(_calSchedIdsKey(uid)) ?? const [];
+    for (final raw in oldIds) {
+      final parsed = int.tryParse(raw);
+      if (parsed != null) {
+        try {
+          await _plugin.cancel(id: parsed);
+        } catch (_) {}
+      }
+    }
+    await sp.remove(_calSchedIdsKey(uid));
+
+    if (prefs != null && prefs['notifications_enabled'] == false) return 0;
+    if (!_isTypeEnabled('calendar_reminder', prefs)) return 0;
+
+    final now = tz.TZDateTime.now(tz.local);
+    final scheduledIds = <String>[];
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _schedChannelId,
+        _schedChannelName,
+        channelDescription: _schedChannelDesc,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+      ),
+    );
+
+    final seenKeys = <String>{};
+    for (final ev in calendarEvents) {
+      // Only schedule confirmed custom events (EMIs & goals already have dedicated schedules).
+      if (ev['event_type'] != 'confirmed' || ev['source'] != 'user_confirmed') {
+        continue;
+      }
+      final key = (ev['event_key'] ?? ev['id'] ?? ev['title'] ?? '').toString();
+      if (key.isEmpty || seenKeys.contains(key)) continue;
+      seenKeys.add(key);
+
+      final evDate = DateTime.tryParse(ev['event_date']?.toString() ?? '');
+      if (evDate == null) continue;
+      var remindDate = tz.TZDateTime(
+        tz.local,
+        evDate.year,
+        evDate.month,
+        evDate.day,
+        9,
+        0,
+      ).subtract(const Duration(days: 1));
+      if (!remindDate.isAfter(now)) {
+        final sameDay = tz.TZDateTime(
+          tz.local,
+          evDate.year,
+          evDate.month,
+          evDate.day,
+          9,
+          0,
+        );
+        if (!sameDay.isAfter(now)) continue;
+        remindDate = sameDay;
+      }
+      final rawId = 'cal_${uid}_$key';
+      final notifId = (rawId.hashCode & 0x3fffffff) + 400000;
+      final amt = (ev['amount'] as num?)?.toDouble() ?? 0.0;
+      final dir = ev['direction']?.toString() ?? 'outflow';
+      final prefix = dir == 'inflow'
+          ? 'Expected Inflow'
+          : (dir == 'milestone' ? 'Reminder' : 'Upcoming Payment');
+      try {
+        await _plugin.zonedSchedule(
+          id: notifId,
+          title: '$prefix: ${ev['title'] ?? 'Event'}',
+          body: amt > 0
+              ? 'Scheduled for ${ev['event_date']} — ₹${amt.toStringAsFixed(0)}.'
+              : 'Scheduled for ${ev['event_date']}.',
+          scheduledDate: remindDate,
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: rawId,
+        );
+        scheduledIds.add(notifId.toString());
+      } catch (_) {}
+      if (scheduledIds.length >= 25) break;
+    }
+
+    if (scheduledIds.isNotEmpty) {
+      await sp.setStringList(_calSchedIdsKey(uid), scheduledIds);
+    }
     return scheduledIds.length;
   }
 
@@ -334,6 +442,7 @@ class NotificationService {
       'goal_reminder' => prefs['goal_reminders'] != false,
       'unusual_spending' => prefs['unusual_spending_alerts'] != false,
       'emergency_fund_warning' => prefs['emergency_fund_warnings'] != false,
+      'calendar_reminder' => prefs['bill_reminders_enabled'] != false,
       _ => true,
     };
   }
@@ -342,7 +451,10 @@ class NotificationService {
     if (uid == null || uid.isEmpty) return;
     try {
       final sp = await SharedPreferences.getInstance();
-      final oldIds = sp.getStringList(_schedIdsKey(uid)) ?? const [];
+      final oldIds = [
+        ...(sp.getStringList(_schedIdsKey(uid)) ?? const []),
+        ...(sp.getStringList(_calSchedIdsKey(uid)) ?? const []),
+      ];
       for (final raw in oldIds) {
         final parsed = int.tryParse(raw);
         if (parsed != null) {
@@ -353,6 +465,7 @@ class NotificationService {
       }
       await sp.remove(_sentKey(uid));
       await sp.remove(_schedIdsKey(uid));
+      await sp.remove(_calSchedIdsKey(uid));
     } catch (_) {}
   }
 }

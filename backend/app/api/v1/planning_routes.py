@@ -524,6 +524,12 @@ async def assistant_message(
     accounts = store.list_docs(user.uid, "financial_accounts") if wants_ctx else None
     assets = store.list_docs(user.uid, "assets") if wants_ctx else None
     liabilities = store.list_docs(user.uid, "liabilities") if wants_ctx else None
+    transactions = store.list_docs(user.uid, "transactions") if wants_ctx else None
+    goals = store.list_docs(user.uid, "financial_goals") if wants_ctx else None
+    saved_budget = store.get_doc(user.uid, "budgets", "current") if wants_ctx else None
+    custom_events = store.list_docs(user.uid, "calendar_events") if wants_ctx else None
+    reviewed_events = store.list_docs(user.uid, "calendar_reviews") if wants_ctx else None
+    profile_doc = store.get_doc(user.uid, "financial_profile", "main") if wants_ctx else None
 
     conv_id = payload.conversation_id or new_id("conv")
     existing = store.get_doc(user.uid, "ai_conversations", conv_id) or {"id": conv_id, "messages": []}
@@ -539,6 +545,12 @@ async def assistant_message(
         accounts=accounts,
         assets=assets,
         liabilities=liabilities,
+        transactions=transactions,
+        goals=goals,
+        saved_budget=saved_budget,
+        custom_events=custom_events,
+        reviewed_events=reviewed_events,
+        profile=profile_doc,
     )
     existing["messages"].append({"role": "user", "text": payload.message, "timestamp": utc_now_iso()})
     existing["messages"].append({

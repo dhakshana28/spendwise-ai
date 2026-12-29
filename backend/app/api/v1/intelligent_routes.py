@@ -84,8 +84,9 @@ async def get_safe_to_spend(
         accounts=store.list_docs(user.uid, "financial_accounts"),
         transactions=store.list_docs(user.uid, "transactions"),
         liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "goals"),
+        goals=store.list_docs(user.uid, "financial_goals"),
         profile=store.get_doc(user.uid, "financial_profile", "main"),
+        saved_budget=store.get_doc(user.uid, "budgets", "current"),
     )
 
 
@@ -99,8 +100,9 @@ async def calculate_safe_to_spend(
         accounts=store.list_docs(user.uid, "financial_accounts"),
         transactions=store.list_docs(user.uid, "transactions"),
         liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "goals"),
+        goals=store.list_docs(user.uid, "financial_goals"),
         profile=store.get_doc(user.uid, "financial_profile", "main"),
+        saved_budget=store.get_doc(user.uid, "budgets", "current"),
         **payload.model_dump(),
     )
 
@@ -115,7 +117,7 @@ async def get_current_budget(
         saved_budget=store.get_doc(user.uid, "budgets", "current"),
         transactions=store.list_docs(user.uid, "transactions"),
         liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "goals"),
+        goals=store.list_docs(user.uid, "financial_goals"),
         profile=store.get_doc(user.uid, "financial_profile", "main"),
     )
 
@@ -128,7 +130,7 @@ async def propose_budget(
     return generate_budget_proposal(
         transactions=store.list_docs(user.uid, "transactions"),
         liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "goals"),
+        goals=store.list_docs(user.uid, "financial_goals"),
         profile=store.get_doc(user.uid, "financial_profile", "main"),
     )
 
@@ -148,7 +150,7 @@ async def save_current_budget(
         saved_budget=clean,
         transactions=store.list_docs(user.uid, "transactions"),
         liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "goals"),
+        goals=store.list_docs(user.uid, "financial_goals"),
         profile=store.get_doc(user.uid, "financial_profile", "main"),
     )
 
@@ -167,7 +169,7 @@ async def get_financial_calendar(
         transactions=store.list_docs(user.uid, "transactions"),
         liabilities=store.list_docs(user.uid, "liabilities"),
         assets=store.list_docs(user.uid, "assets"),
-        goals=store.list_docs(user.uid, "goals"),
+        goals=store.list_docs(user.uid, "financial_goals"),
         custom_events=store.list_docs(user.uid, "calendar_events"),
         reviewed_events=store.list_docs(user.uid, "calendar_reviews"),
     )
@@ -182,6 +184,20 @@ async def add_calendar_event(
     ev_id = new_id("cal")
     doc = {"id": ev_id, **payload.model_dump()}
     return store.set_doc(user.uid, "calendar_events", ev_id, doc)
+
+
+@router.put("/calendar/events/{event_id}", tags=["Financial Calendar"])
+async def update_calendar_event(
+    event_id: str,
+    payload: CalendarEventCreate,
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    existing = store.get_doc(user.uid, "calendar_events", event_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Calendar event not found.")
+    doc = {**existing, "id": event_id, **payload.model_dump()}
+    return store.set_doc(user.uid, "calendar_events", event_id, doc)
 
 
 @router.delete("/calendar/events/{event_id}", response_model=MessageResponse, tags=["Financial Calendar"])

@@ -190,6 +190,12 @@ def compute_verified_facts(
     accounts: list[dict[str, Any]] | None = None,
     assets: list[dict[str, Any]] | None = None,
     liabilities: list[dict[str, Any]] | None = None,
+    transactions: list[dict[str, Any]] | None = None,
+    goals: list[dict[str, Any]] | None = None,
+    saved_budget: dict[str, Any] | None = None,
+    custom_events: list[dict[str, Any]] | None = None,
+    reviewed_events: list[dict[str, Any]] | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run real deterministic backend calculations relevant to the user's question."""
     low = question.lower()
@@ -418,10 +424,11 @@ def compute_verified_facts(
         if accounts is not None:
             sts = compute_safe_to_spend(
                 accounts=accounts,
-                transactions=[],
+                transactions=transactions or [],
                 liabilities=liabilities or [],
-                goals=[],
-                profile=profile_est,
+                goals=goals or [],
+                profile=profile if profile is not None else profile_est,
+                saved_budget=saved_budget,
             )
             facts["safe_to_spend_analysis"] = {
                 "safe_to_spend_today": sts["safe_to_spend_today"],
@@ -429,10 +436,43 @@ def compute_verified_facts(
                 "remaining_monthly_capacity": sts["remaining_monthly_capacity"],
                 "until_next_payday_capacity": sts["until_next_payday_capacity"],
                 "projected_shortfall": sts["projected_shortfall"],
+                "emergency_target": sts["emergency_target"],
                 "summary_message": sts["summary_message"],
             }
-    elif any(k in low for k in ("budget", "overspend", "exceeded")):
+    elif any(k in low for k in ("budget", "overspend", "exceeded", "monthly limit")):
         suggested_screen = "Home → Budget Planner"
+        from app.financial_engine.intelligent_features import evaluate_budget_plan
+        if transactions is not None or saved_budget is not None or liabilities is not None:
+            b_eval = evaluate_budget_plan(
+                saved_budget=saved_budget,
+                transactions=transactions or [],
+                liabilities=liabilities or [],
+                goals=goals or [],
+                profile=profile if profile is not None else profile_est,
+            )
+            if b_eval.get("has_saved_budget"):
+                facts["budget_analysis"] = {
+                    "has_saved_budget": True,
+                    "month": b_eval["month"],
+                    "total_budget": b_eval["total_budget"],
+                    "total_spent": b_eval["total_spent"],
+                    "remaining_budget": b_eval["remaining_budget"],
+                    "estimated_month_end_spend": b_eval["estimated_month_end_spend"],
+                    "projected_savings_or_shortfall": b_eval["projected_savings_or_shortfall"],
+                    "alerts": b_eval["alerts"][:6],
+                    "categories": b_eval["categories"][:12],
+                }
+            else:
+                prop = b_eval.get("proposal") or {}
+                facts["budget_analysis"] = {
+                    "has_saved_budget": False,
+                    "month": b_eval["month"],
+                    "total_proposed_budget": prop.get("total_proposed_budget", 0.0),
+                    "projected_surplus": prop.get("projected_surplus", 0.0),
+                    "months_of_history": prop.get("months_of_history", 0),
+                    "categories": (prop.get("categories") or [])[:10],
+                    "note": prop.get("note"),
+                }
     elif any(k in low for k in ("next week", "coming up", "upcoming", "calendar", "due date", "next month's emi", "next month emi")):
         suggested_screen = "Planner → Financial Calendar"
         from datetime import date as _d
@@ -443,19 +483,19 @@ def compute_verified_facts(
             cal = build_financial_calendar(
                 month_str=_mk(_d.today()),
                 accounts=accounts,
-                transactions=[],
+                transactions=transactions or [],
                 liabilities=liabilities or [],
                 assets=assets or [],
-                goals=[],
-                custom_events=[],
-                reviewed_events=[],
+                goals=goals or [],
+                custom_events=custom_events or [],
+                reviewed_events=reviewed_events or [],
             )
             facts["calendar_analysis"] = {
                 "month": cal["month"],
                 "total_outflows": cal["total_outflows"],
                 "total_inflows": cal["total_inflows"],
                 "shortfall_dates": cal["shortfall_dates"][:5],
-                "upcoming_events": cal["events"][:6],
+                "upcoming_events": cal["events"][:8],
             }
     elif any(k in low for k in ("portfolio", "concentrated", "market falls", "diversified", "investment risk")):
         suggested_screen = "Accounts → Portfolio Risk"
@@ -577,6 +617,53 @@ def _deterministic_fallback(question: str, facts: dict[str, Any], include_contex
                 f"Extra gross interest ~{format_inr(acc['estimated_additional_gross_interest'])}/yr"
             )
 
+    sts = facts.get("safe_to_spend_analysis")
+    if sts:
+        lines.append(
+            f"**AI Safe-to-Spend Estimate:**\n"
+            f"• Safe to spend today: {format_inr(sts['safe_to_spend_today'])}\n"
+            f"• Remaining weekly: {format_inr(sts['remaining_weekly_capacity'])} | "
+            f"Remaining monthly: {format_inr(sts['remaining_monthly_capacity'])}\n"
+            f"• Until next payday: {format_inr(sts['until_next_payday_capacity'])} | "
+            f"Shortfall: {format_inr(sts['projected_shortfall'])}"
+        )
+
+    ba = facts.get("budget_analysis")
+    if ba:
+        if ba.get("has_saved_budget"):
+            alert_lines = "; ".join(a.get("message", "") for a in (ba.get("alerts") or [])[:3])
+            lines.append(
+                f"**Intelligent Budget Status ({ba['month']}):**\n"
+                f"• Budget: {format_inr(ba['total_budget'])} | Spent: {format_inr(ba['total_spent'])} | "
+                f"Remaining: {format_inr(ba['remaining_budget'])}\n"
+                f"• Est. month-end spend: {format_inr(ba['estimated_month_end_spend'])}"
+                + (f"\n• Alerts: {alert_lines}" if alert_lines else "")
+            )
+        else:
+            lines.append(
+                f"**Budget Proposal (No Saved Budget Yet):**\n"
+                f"• Proposed monthly total: {format_inr(ba.get('total_proposed_budget', 0.0))} | "
+                f"Projected surplus: {format_inr(ba.get('projected_surplus', 0.0))} "
+                f"(based on {ba.get('months_of_history', 0)} month(s) of history)."
+            )
+
+    ca = facts.get("calendar_analysis")
+    if ca:
+        sf_txt = f"Shortfalls on {', '.join(ca['shortfall_dates'][:3])}" if ca.get("shortfall_dates") else "No shortfall dates predicted"
+        lines.append(
+            f"**Predictive Financial Calendar ({ca['month']}):**\n"
+            f"• Planned inflows: {format_inr(ca['total_inflows'])} | Planned outflows: {format_inr(ca['total_outflows'])}\n"
+            f"• {sf_txt}"
+        )
+
+    pra = facts.get("portfolio_risk_analysis")
+    if pra:
+        lines.append(
+            f"**Portfolio Risk Snapshot:**\n"
+            f"• Value: {format_inr(pra['total_portfolio_value'])} | Label: {pra['overall_risk_label']}\n"
+            f"• Liquidity ratio: {pra['liquidity_ratio_pct']}% | HHI concentration: {pra['hhi_concentration_index']}"
+        )
+
     pa = facts.get("illustrative_purchase_analysis")
     if pa:
         aff = pa["affordability"]
@@ -614,6 +701,12 @@ def generate_assistant_reply(
     accounts: list[dict[str, Any]] | None = None,
     assets: list[dict[str, Any]] | None = None,
     liabilities: list[dict[str, Any]] | None = None,
+    transactions: list[dict[str, Any]] | None = None,
+    goals: list[dict[str, Any]] | None = None,
+    saved_budget: dict[str, Any] | None = None,
+    custom_events: list[dict[str, Any]] | None = None,
+    reviewed_events: list[dict[str, Any]] | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate a grounded financial explanation using Gemini API or verified fallback."""
     clean_question = _mask_sensitive_numbers((question or "").strip())
@@ -634,6 +727,12 @@ def generate_assistant_reply(
         accounts=accounts if use_context else None,
         assets=assets if use_context else None,
         liabilities=liabilities if use_context else None,
+        transactions=transactions if use_context else None,
+        goals=goals if use_context else None,
+        saved_budget=saved_budget if use_context else None,
+        custom_events=custom_events if use_context else None,
+        reviewed_events=reviewed_events if use_context else None,
+        profile=profile if use_context else None,
     )
 
     if not settings.gemini_api_key:

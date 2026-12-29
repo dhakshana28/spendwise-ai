@@ -5,19 +5,21 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/services/notification_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/validators/validators.dart';
+import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../../shared/widgets/slider_number_field.dart';
 import '../assistant/assistant_screen.dart';
 
-Widget _aiHandoffButton(BuildContext context, String prompt) =>
+Widget _aiHandoffButton(BuildContext context, String lang, String prompt) =>
     OutlinedButton.icon(
       style: OutlinedButton.styleFrom(minimumSize: const Size(160, 42)),
       icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-      label: const Text('Explain with AI'),
+      label: Text(AppStrings.t(lang, 'explainWithAi')),
       onPressed: () => Navigator.push(
         context,
         MaterialPageRoute(
@@ -144,6 +146,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.watch<ExperienceController>().languageCode;
     final d = _data;
     final breakdown = List<Map<String, dynamic>>.from(
       ((d?['reserved_breakdown'] as List?) ?? []).map(
@@ -161,7 +164,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
               'What should I prioritise?';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('AI Safe-to-Spend')),
+      appBar: AppBar(title: Text(AppStrings.t(lang, 'stsTitle'))),
       body: _loading
           ? const LoadingSkeletonList()
           : _error != null && d == null
@@ -178,8 +181,8 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                       children: [
                         Text(
                           shortfall > 0
-                              ? 'Shortfall Detected — Safe Discretionary: ₹0'
-                              : 'Estimated Safe to Spend Today',
+                              ? AppStrings.t(lang, 'stsShortfallHeading')
+                              : AppStrings.t(lang, 'stsSafeToday'),
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.88),
                             fontSize: 12.5,
@@ -219,29 +222,30 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                 MetricGrid(
                   children: [
                     MetricCard(
-                      title: 'Weekly Capacity',
+                      title: AppStrings.t(lang, 'stsWeeklyCap'),
                       value: AppFormatters.compactInr(
                         d['remaining_weekly_capacity'] as num?,
                       ),
                       icon: Icons.calendar_view_week_rounded,
                     ),
                     MetricCard(
-                      title: 'Monthly Capacity',
+                      title: AppStrings.t(lang, 'stsMonthlyCap'),
                       value: AppFormatters.compactInr(
                         d['remaining_monthly_capacity'] as num?,
                       ),
                       icon: Icons.calendar_month_rounded,
                     ),
                     MetricCard(
-                      title: 'Until Next Payday',
+                      title: AppStrings.t(lang, 'stsUntilPayday'),
                       value: AppFormatters.compactInr(
                         d['until_next_payday_capacity'] as num?,
                       ),
-                      subtitle: '${d['days_to_payday']} day(s)',
+                      subtitle:
+                          '${d['days_to_payday']} ${AppStrings.t(lang, 'stsDaysSuffix')}',
                       icon: Icons.payments_outlined,
                     ),
                     MetricCard(
-                      title: 'Liquid Cash Pool',
+                      title: AppStrings.t(lang, 'stsLiquidPool'),
                       value: AppFormatters.compactInr(
                         d['available_liquid_cash'] as num?,
                       ),
@@ -250,7 +254,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                const SectionHeader(title: 'Why Money Is Reserved'),
+                SectionHeader(title: AppStrings.t(lang, 'stsWhyReserved')),
                 const SizedBox(height: 6),
                 Card(
                   child: Column(
@@ -266,7 +270,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                               ),
                             ),
                             subtitle: Text(
-                              'Basis: ${b['basis'].toString().replaceAll('_', ' ')}',
+                              '${AppStrings.t(lang, 'stsBasisLabel')}: ${b['basis'].toString().replaceAll('_', ' ')}',
                               style: const TextStyle(fontSize: 11),
                             ),
                             trailing: Text(
@@ -284,10 +288,10 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                const SectionHeader(title: 'Simulate What-If Changes'),
+                SectionHeader(title: AppStrings.t(lang, 'stsWhatIfTitle')),
                 const SizedBox(height: 6),
                 SliderNumberField(
-                  label: 'Unexpected expense (INR)',
+                  label: AppStrings.t(lang, 'stsUnexpectedExp'),
                   controller: _unexpCtrl,
                   min: 0,
                   max: 200000,
@@ -299,7 +303,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'New purchase this month (INR)',
+                  label: AppStrings.t(lang, 'stsNewPurchase'),
                   controller: _newBuyCtrl,
                   min: 0,
                   max: 500000,
@@ -311,7 +315,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Additional monthly EMI (INR)',
+                  label: AppStrings.t(lang, 'stsAdditionalEmi'),
                   controller: _addEmiCtrl,
                   min: 0,
                   max: 100000,
@@ -323,7 +327,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Temporary income reduction (%)',
+                  label: AppStrings.t(lang, 'stsIncomeCut'),
                   controller: _incCutCtrl,
                   min: 0,
                   max: 100,
@@ -335,7 +339,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Extra monthly investment (INR)',
+                  label: AppStrings.t(lang, 'stsExtraInv'),
                   controller: _extraInvCtrl,
                   min: 0,
                   max: 100000,
@@ -347,7 +351,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Delayed salary (days)',
+                  label: AppStrings.t(lang, 'stsDelayedSalary'),
                   controller: _delayCtrl,
                   min: 0,
                   max: 30,
@@ -358,7 +362,7 @@ class _SafeToSpendScreenState extends State<SafeToSpendScreen> {
                   },
                 ),
                 const SizedBox(height: 8),
-                _aiHandoffButton(context, aiPrompt),
+                _aiHandoffButton(context, lang, aiPrompt),
                 const SizedBox(height: 10),
                 DisclaimerChip(text: d['disclaimer']?.toString() ?? ''),
               ],
@@ -444,6 +448,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
   }
 
   Future<void> _propose() async {
+    final lang = context.read<ExperienceController>().languageCode;
     setState(() => _saving = true);
     try {
       final res = await context.read<AuthController>().api.post(
@@ -458,7 +463,10 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(prop['note']?.toString() ?? 'Proposal ready.'),
+            content: Text(
+              prop['note']?.toString() ??
+                  AppStrings.t(lang, 'bdgProposalReady'),
+            ),
           ),
         );
       }
@@ -473,6 +481,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
   }
 
   Future<void> _saveBudget() async {
+    final lang = context.read<ExperienceController>().languageCode;
     final cats = _editCtrls.entries
         .map(
           (e) => {
@@ -497,9 +506,9 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
           _seedControllers();
           _saving = false;
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Budget plan saved.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppStrings.t(lang, 'bdgSavedMsg'))),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -512,25 +521,28 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
   }
 
   Future<void> _addCustomCategory() async {
+    final lang = context.read<ExperienceController>().languageCode;
     final nameCtrl = TextEditingController();
     final limCtrl = TextEditingController(text: '3000');
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Add Custom Budget Category'),
+        title: Text(AppStrings.t(lang, 'bdgAddCustomTitle')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Category Name'),
+              decoration: InputDecoration(
+                labelText: AppStrings.t(lang, 'bdgCategoryName'),
+              ),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: limCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Monthly Limit (INR)',
+              decoration: InputDecoration(
+                labelText: AppStrings.t(lang, 'bdgMonthlyLimit'),
                 prefixText: '₹ ',
               ),
             ),
@@ -539,12 +551,12 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(AppStrings.t(lang, 'bdgCancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(80, 40)),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Add'),
+            child: Text(AppStrings.t(lang, 'bdgAdd')),
           ),
         ],
       ),
@@ -563,6 +575,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.watch<ExperienceController>().languageCode;
     final d = _data;
     final hasSaved = d?['has_saved_budget'] == true;
     final cats = List<Map<String, dynamic>>.from(
@@ -578,10 +591,10 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Intelligent Budget Planner'),
+        title: Text(AppStrings.t(lang, 'bdgTitle')),
         actions: [
           IconButton(
-            tooltip: 'Add custom category',
+            tooltip: AppStrings.t(lang, 'bdgAddCustomTooltip'),
             icon: const Icon(Icons.add_rounded),
             onPressed: _addCustomCategory,
           ),
@@ -604,7 +617,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                       ),
                       onPressed: _saving ? null : _propose,
                       icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-                      label: const Text('Generate Smart Proposal'),
+                      label: Text(AppStrings.t(lang, 'bdgGenerateProposal')),
                     ),
                     if (hasSaved && !_editing)
                       OutlinedButton.icon(
@@ -613,7 +626,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                         ),
                         onPressed: () => setState(() => _editing = true),
                         icon: const Icon(Icons.edit_outlined, size: 17),
-                        label: const Text('Edit Limits'),
+                        label: Text(AppStrings.t(lang, 'bdgEditLimits')),
                       ),
                   ],
                 ),
@@ -622,20 +635,20 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                   MetricGrid(
                     children: [
                       MetricCard(
-                        title: 'Monthly Budget',
+                        title: AppStrings.t(lang, 'bdgMonthlyBudget'),
                         value: AppFormatters.compactInr(
                           d!['total_budget'] as num?,
                         ),
                       ),
                       MetricCard(
-                        title: 'Spent So Far',
+                        title: AppStrings.t(lang, 'bdgSpentSoFar'),
                         value: AppFormatters.compactInr(
                           d['total_spent'] as num?,
                         ),
                         color: AppColors.expense,
                       ),
                       MetricCard(
-                        title: 'Remaining',
+                        title: AppStrings.t(lang, 'bdgRemaining'),
                         value: AppFormatters.compactInr(
                           d['remaining_budget'] as num?,
                         ),
@@ -644,7 +657,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                             : AppColors.expense,
                       ),
                       MetricCard(
-                        title: 'Est. Month-End',
+                        title: AppStrings.t(lang, 'bdgEstMonthEnd'),
                         value: AppFormatters.compactInr(
                           d['estimated_month_end_spend'] as num?,
                         ),
@@ -690,8 +703,10 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                               ? AppColors.warning
                               : AppColors.income);
                     final label = st == 'exceeded'
-                        ? 'Exceeded'
-                        : (st == 'approaching' ? 'Approaching' : 'On track');
+                        ? AppStrings.t(lang, 'bdgExceeded')
+                        : (st == 'approaching'
+                              ? AppStrings.t(lang, 'bdgApproaching')
+                              : AppStrings.t(lang, 'bdgOnTrack'));
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: Padding(
@@ -722,7 +737,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '${AppFormatters.inr(sp, decimals: false)} spent of ${AppFormatters.inr(lim, decimals: false)} (${c['utilization_pct']}%) • Est. end: ${AppFormatters.compactInr(c['estimated_month_end_spend'] as num?)}',
+                              '${AppFormatters.inr(sp, decimals: false)} ${AppStrings.t(lang, 'bdgSpentOf')} ${AppFormatters.inr(lim, decimals: false)} (${c['utilization_pct']}%) • ${AppStrings.t(lang, 'bdgEstEndShort')}: ${AppFormatters.compactInr(c['estimated_month_end_spend'] as num?)}',
                               style: const TextStyle(fontSize: 12),
                             ),
                           ],
@@ -733,6 +748,7 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                   const SizedBox(height: 8),
                   _aiHandoffButton(
                     context,
+                    lang,
                     'Why are any of my budgets exceeded or approaching limits? Total budget '
                     '${AppFormatters.inr(d['total_budget'] as num?, decimals: false)}, spent '
                     '${AppFormatters.inr(d['total_spent'] as num?, decimals: false)}, est. month-end '
@@ -740,11 +756,10 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                   ),
                 ] else ...[
                   if (!hasSaved)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
                       child: DisclaimerChip(
-                        text:
-                            'No saved budget yet. Review or edit these proposed limits below and tap Save Budget — nothing is saved automatically.',
+                        text: AppStrings.t(lang, 'bdgNoSavedBanner'),
                       ),
                     ),
                   ..._editCtrls.entries.map(
@@ -761,7 +776,11 @@ class _BudgetPlannerScreenState extends State<BudgetPlannerScreen> {
                   const SizedBox(height: 10),
                   FilledButton(
                     onPressed: _saving ? null : _saveBudget,
-                    child: Text(_saving ? 'Saving...' : 'Save Budget'),
+                    child: Text(
+                      _saving
+                          ? AppStrings.t(lang, 'bdgSaving')
+                          : AppStrings.t(lang, 'bdgSaveBudget'),
+                    ),
                   ),
                 ],
               ],
@@ -786,6 +805,7 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
   Map<String, dynamic>? _data;
   bool _loading = true;
   String? _error;
+  int _syncedReminders = 0;
 
   String get _monthStr => DateFormat('yyyy-MM').format(_month);
 
@@ -801,13 +821,29 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
       _error = null;
     });
     try {
-      final res = await context.read<AuthController>().api.get(
-        '/calendar',
-        query: {'month': _monthStr},
+      final auth = context.read<AuthController>();
+      final res = await auth.api.get('/calendar', query: {'month': _monthStr});
+      final map = Map<String, dynamic>.from(res as Map);
+      final events = List<Map<String, dynamic>>.from(
+        ((map['events'] as List?) ?? []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
+      );
+      // Sync local Android reminders for confirmed custom events (never duplicates EMIs/goals).
+      Map<String, dynamic>? prefs;
+      try {
+        final sRes = await auth.api.get('/settings');
+        if (sRes is Map) prefs = Map<String, dynamic>.from(sRes);
+      } catch (_) {}
+      final synced = await NotificationService.instance.syncCalendarReminders(
+        uid: auth.userId,
+        calendarEvents: events,
+        prefs: prefs,
       );
       if (mounted) {
         setState(() {
-          _data = Map<String, dynamic>.from(res as Map);
+          _data = map;
+          _syncedReminders = synced;
           _loading = false;
         });
       }
@@ -821,42 +857,63 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
     }
   }
 
-  Future<void> _addEvent() async {
-    final titleCtrl = TextEditingController();
-    final amtCtrl = TextEditingController();
-    final dayCtrl = TextEditingController(text: '5');
-    String dir = 'outflow';
+  Future<void> _showEventDialog({Map<String, dynamic>? existing}) async {
+    final lang = context.read<ExperienceController>().languageCode;
+    final isEdit = existing != null;
+    final initDate = existing?['event_date']?.toString() ?? '';
+    final initDay = initDate.contains('-')
+        ? (int.tryParse(initDate.split('-').last) ?? 5).toString()
+        : '5';
+    final titleCtrl = TextEditingController(
+      text: existing?['title']?.toString() ?? '',
+    );
+    final amtCtrl = TextEditingController(
+      text: existing != null
+          ? ((existing['amount'] as num?) ?? 0).toStringAsFixed(0)
+          : '',
+    );
+    final dayCtrl = TextEditingController(text: initDay);
+    String dir = existing?['direction']?.toString() ?? 'outflow';
+    if (!{'inflow', 'outflow', 'milestone'}.contains(dir)) dir = 'outflow';
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (c, setSt) => AlertDialog(
-          title: const Text('Add Confirmed Event'),
+          title: Text(
+            AppStrings.t(
+              lang,
+              isEdit ? 'calEditEventTitle' : 'calAddEventTitle',
+            ),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: titleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Event Title (e.g. Salary, Rent)',
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t(lang, 'calEventTitleLabel'),
                   ),
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   initialValue: dir,
-                  decoration: const InputDecoration(labelText: 'Type'),
-                  items: const [
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t(lang, 'calTypeLabel'),
+                  ),
+                  items: [
                     DropdownMenuItem(
                       value: 'inflow',
-                      child: Text('Inflow (+)'),
+                      child: Text(AppStrings.t(lang, 'calInflow')),
                     ),
                     DropdownMenuItem(
                       value: 'outflow',
-                      child: Text('Outflow (-)'),
+                      child: Text(AppStrings.t(lang, 'calOutflow')),
                     ),
                     DropdownMenuItem(
                       value: 'milestone',
-                      child: Text('Milestone / Reminder'),
+                      child: Text(AppStrings.t(lang, 'calMilestone')),
                     ),
                   ],
                   onChanged: (v) => setSt(() => dir = v!),
@@ -865,8 +922,8 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                 TextField(
                   controller: amtCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Amount (INR)',
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t(lang, 'calAmountLabel'),
                     prefixText: '₹ ',
                   ),
                 ),
@@ -874,8 +931,8 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                 TextField(
                   controller: dayCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Day of Month (1–31)',
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t(lang, 'calDayLabel'),
                   ),
                 ),
               ],
@@ -884,28 +941,32 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
+              child: Text(AppStrings.t(lang, 'bdgCancel')),
             ),
             FilledButton(
               style: FilledButton.styleFrom(minimumSize: const Size(80, 40)),
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save'),
+              child: Text(AppStrings.t(lang, 'calSave')),
             ),
           ],
         ),
       ),
     );
     if (ok == true && titleCtrl.text.trim().isNotEmpty && mounted) {
-      await context.read<AuthController>().api.post(
-        '/calendar/events',
-        data: {
-          'title': titleCtrl.text.trim(),
-          'direction': dir,
-          'amount': AppValidators.parseFiniteAmount(amtCtrl.text) ?? 0,
-          'day_of_month': (int.tryParse(dayCtrl.text.trim()) ?? 1).clamp(1, 31),
-          'is_recurring': true,
-        },
-      );
+      final payload = {
+        'title': titleCtrl.text.trim(),
+        'direction': dir,
+        'amount': AppValidators.parseFiniteAmount(amtCtrl.text) ?? 0,
+        'day_of_month': (int.tryParse(dayCtrl.text.trim()) ?? 1).clamp(1, 31),
+        'is_recurring': true,
+        'category': existing?['category']?.toString() ?? 'Other',
+      };
+      final api = context.read<AuthController>().api;
+      if (isEdit) {
+        await api.put('/calendar/events/${existing['id']}', data: payload);
+      } else {
+        await api.post('/calendar/events', data: payload);
+      }
       _load();
     }
     titleCtrl.dispose();
@@ -913,16 +974,98 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
     dayCtrl.dispose();
   }
 
-  Future<void> _review(String eventKey, String status) async {
+  Future<void> _deleteEvent(String eventId) async {
+    final lang = context.read<ExperienceController>().languageCode;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(AppStrings.t(lang, 'calDeleteTitle')),
+        content: Text(AppStrings.t(lang, 'calDeleteMsg')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppStrings.t(lang, 'bdgCancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.expense,
+              minimumSize: const Size(80, 40),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(AppStrings.t(lang, 'calDelete')),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await context.read<AuthController>().api.delete(
+        '/calendar/events/$eventId',
+      );
+      _load();
+    }
+  }
+
+  Future<void> _rescheduleAndConfirm(Map<String, dynamic> event) async {
+    final lang = context.read<ExperienceController>().languageCode;
+    final initDate = event['event_date']?.toString() ?? '';
+    final initDay = initDate.contains('-')
+        ? (int.tryParse(initDate.split('-').last) ?? 5).toString()
+        : '5';
+    final dayCtrl = TextEditingController(text: initDay);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(AppStrings.t(lang, 'calRescheduleTitle')),
+        content: TextField(
+          controller: dayCtrl,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: AppStrings.t(lang, 'calDayLabel'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppStrings.t(lang, 'bdgCancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(90, 40)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(AppStrings.t(lang, 'calConfirm')),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final day = (int.tryParse(dayCtrl.text.trim()) ?? 1).clamp(1, 31);
+      await _review(
+        event['event_key'].toString(),
+        'confirmed',
+        overrideDay: day,
+      );
+    }
+    dayCtrl.dispose();
+  }
+
+  Future<void> _review(
+    String eventKey,
+    String status, {
+    int? overrideDay,
+  }) async {
     await context.read<AuthController>().api.post(
       '/calendar/events/review',
-      data: {'event_key': eventKey, 'status': status},
+      data: {
+        'event_key': eventKey,
+        'status': status,
+        'override_day': ?overrideDay,
+      },
     );
     _load();
   }
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.watch<ExperienceController>().languageCode;
     final d = _data;
     final events = List<Map<String, dynamic>>.from(
       ((d?['events'] as List?) ?? []).map(
@@ -939,11 +1082,11 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Predictive Financial Calendar')),
+      appBar: AppBar(title: Text(AppStrings.t(lang, 'calTitle'))),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addEvent,
+        onPressed: () => _showEventDialog(),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Event'),
+        label: Text(AppStrings.t(lang, 'calAddEvent')),
       ),
       body: Column(
         children: [
@@ -991,14 +1134,14 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                       MetricGrid(
                         children: [
                           MetricCard(
-                            title: 'Planned Inflows',
+                            title: AppStrings.t(lang, 'calPlannedInflows'),
                             value: AppFormatters.compactInr(
                               d!['total_inflows'] as num?,
                             ),
                             color: AppColors.income,
                           ),
                           MetricCard(
-                            title: 'Planned Outflows',
+                            title: AppStrings.t(lang, 'calPlannedOutflows'),
                             value: AppFormatters.compactInr(
                               d['total_outflows'] as num?,
                             ),
@@ -1006,6 +1149,14 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                           ),
                         ],
                       ),
+                      if (_syncedReminders > 0) ...[
+                        const SizedBox(height: 8),
+                        StatusPill(
+                          label:
+                              '$_syncedReminders ${AppStrings.t(lang, 'calRemindersSynced')}',
+                          color: AppColors.primary,
+                        ),
+                      ],
                       if (shortfalls.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         Card(
@@ -1016,14 +1167,14 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                               color: AppColors.expense,
                             ),
                             title: Text(
-                              'Cash-flow shortfall on ${shortfalls.length} date(s)',
+                              '${AppStrings.t(lang, 'calShortfallTitle')}: ${shortfalls.length}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13,
                               ),
                             ),
                             subtitle: Text(
-                              'First shortfall: ${shortfalls.first}',
+                              '${AppStrings.t(lang, 'calFirstShortfall')}: ${shortfalls.first}',
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
@@ -1037,9 +1188,9 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Daily Projected Balance',
-                                  style: TextStyle(
+                                Text(
+                                  AppStrings.t(lang, 'calDailyChart'),
+                                  style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 13.5,
                                   ),
@@ -1133,18 +1284,22 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      const SectionHeader(title: 'Upcoming Financial Events'),
+                      SectionHeader(
+                        title: AppStrings.t(lang, 'calUpcomingTitle'),
+                      ),
                       if (events.isEmpty)
-                        const EmptyStateView(
+                        EmptyStateView(
                           icon: Icons.event_note_outlined,
-                          title: 'No Events This Month',
-                          message:
-                              'Add confirmed salary/bills, liabilities, or recurring transactions to populate your calendar.',
+                          title: AppStrings.t(lang, 'calEmptyTitle'),
+                          message: AppStrings.t(lang, 'calEmptyMsg'),
                         )
                       else
                         ...events.map((e) {
                           final inferred =
                               e['event_type'] == 'inferred_recurring';
+                          final isCustom =
+                              e['source'] == 'user_confirmed' &&
+                              e['id'] != null;
                           final isIn = e['direction'] == 'inflow';
                           final color = isIn
                               ? AppColors.income
@@ -1174,7 +1329,7 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                                       ),
                                     ),
                                     subtitle: Text(
-                                      '${e['event_date']} • ${inferred ? "Inferred (${((e['confidence'] as num? ?? 0) * 100).round()}%)" : "Confirmed"}',
+                                      '${e['event_date']} • ${inferred ? "${AppStrings.t(lang, 'calInferred')} (${((e['confidence'] as num? ?? 0) * 100).round()}%)" : AppStrings.t(lang, 'calConfirmed')}',
                                       style: const TextStyle(fontSize: 11.5),
                                     ),
                                     trailing: Text(
@@ -1190,7 +1345,8 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                                   ),
                                   if (inferred)
                                     Wrap(
-                                      spacing: 8,
+                                      spacing: 4,
+                                      runSpacing: 4,
                                       children: [
                                         TextButton.icon(
                                           onPressed: () => _review(
@@ -1201,7 +1357,20 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                                             Icons.check_rounded,
                                             size: 16,
                                           ),
-                                          label: const Text('Confirm'),
+                                          label: Text(
+                                            AppStrings.t(lang, 'calConfirm'),
+                                          ),
+                                        ),
+                                        TextButton.icon(
+                                          onPressed: () =>
+                                              _rescheduleAndConfirm(e),
+                                          icon: const Icon(
+                                            Icons.edit_calendar_rounded,
+                                            size: 16,
+                                          ),
+                                          label: Text(
+                                            AppStrings.t(lang, 'calReschedule'),
+                                          ),
                                         ),
                                         TextButton.icon(
                                           onPressed: () => _review(
@@ -1212,7 +1381,41 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                                             Icons.close_rounded,
                                             size: 16,
                                           ),
-                                          label: const Text('Dismiss'),
+                                          label: Text(
+                                            AppStrings.t(lang, 'calDismiss'),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  else if (isCustom)
+                                    Wrap(
+                                      spacing: 4,
+                                      children: [
+                                        TextButton.icon(
+                                          onPressed: () =>
+                                              _showEventDialog(existing: e),
+                                          icon: const Icon(
+                                            Icons.edit_outlined,
+                                            size: 16,
+                                          ),
+                                          label: Text(
+                                            AppStrings.t(lang, 'calEdit'),
+                                          ),
+                                        ),
+                                        TextButton.icon(
+                                          onPressed: () =>
+                                              _deleteEvent(e['id'].toString()),
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 16,
+                                            color: AppColors.expense,
+                                          ),
+                                          label: Text(
+                                            AppStrings.t(lang, 'calDelete'),
+                                            style: const TextStyle(
+                                              color: AppColors.expense,
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -1224,6 +1427,7 @@ class _FinancialCalendarScreenState extends State<FinancialCalendarScreen> {
                       const SizedBox(height: 8),
                       _aiHandoffButton(
                         context,
+                        lang,
                         'What payments are coming up in $_monthStr and will I have any shortfall? '
                         'Planned inflows ${AppFormatters.inr(d['total_inflows'] as num?, decimals: false)}, '
                         'outflows ${AppFormatters.inr(d['total_outflows'] as num?, decimals: false)}.',
@@ -1349,6 +1553,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final lang = context.watch<ExperienceController>().languageCode;
     final d = _data;
     final alloc = List<Map<String, dynamic>>.from(
       ((d?['allocation'] as List?) ?? []).map(
@@ -1363,17 +1568,16 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
     final stress = d?['stress_simulation'] as Map? ?? {};
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Portfolio Risk Analysis')),
+      appBar: AppBar(title: Text(AppStrings.t(lang, 'prTitle'))),
       body: _loading
           ? const LoadingSkeletonList()
           : _error != null && d == null
           ? ErrorBannerView(message: _error!, onRetry: _simulate)
           : d?['has_portfolio'] != true
-          ? const EmptyStateView(
+          ? EmptyStateView(
               icon: Icons.pie_chart_outline_rounded,
-              title: 'No Saved Investments Yet',
-              message:
-                  'Add mutual funds, FDs, stocks, gold, PPF or bonds on the Accounts tab to analyse portfolio concentration and liquidity risk.',
+              title: AppStrings.t(lang, 'prEmptyTitle'),
+              message: AppStrings.t(lang, 'prEmptyMsg'),
             )
           : ListView(
               padding: const EdgeInsets.all(16),
@@ -1381,23 +1585,23 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                 MetricGrid(
                   children: [
                     MetricCard(
-                      title: 'Portfolio Value',
+                      title: AppStrings.t(lang, 'prPortfolioValue'),
                       value: AppFormatters.compactInr(
                         d!['total_portfolio_value'] as num?,
                       ),
                     ),
                     MetricCard(
-                      title: 'Risk Label',
+                      title: AppStrings.t(lang, 'prRiskLabel'),
                       value: d['overall_risk_label'].toString(),
                       color: AppColors.warning,
                     ),
                     MetricCard(
-                      title: 'Liquidity Ratio',
+                      title: AppStrings.t(lang, 'prLiquidityRatio'),
                       value: '${d['liquidity_ratio_pct']}%',
                       color: AppColors.info,
                     ),
                     MetricCard(
-                      title: 'HHI Index',
+                      title: AppStrings.t(lang, 'prHhiIndex'),
                       value: '${d['hhi_concentration_index']}',
                     ),
                   ],
@@ -1456,10 +1660,13 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                                   Expanded(
                                     child: Text(e.value['category'].toString()),
                                   ),
-                                  Text(
-                                    '${e.value['percentage']}% • ${AppFormatters.compactInr(e.value['value'] as num?)}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
+                                  Flexible(
+                                    child: Text(
+                                      '${e.value['percentage']}% • ${AppFormatters.compactInr(e.value['value'] as num?)}',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1473,7 +1680,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                 ],
                 if (flags.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  const SectionHeader(title: 'Risk & Concentration Flags'),
+                  SectionHeader(title: AppStrings.t(lang, 'prFlagsTitle')),
                   ...flags.map(
                     (f) => Card(
                       color: AppColors.warning.withValues(alpha: 0.12),
@@ -1497,9 +1704,9 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                   ),
                 ],
                 const SizedBox(height: 14),
-                const SectionHeader(title: 'Interactive Portfolio Stress Test'),
+                SectionHeader(title: AppStrings.t(lang, 'prStressTitle')),
                 SliderNumberField(
-                  label: 'Equity market shock (%)',
+                  label: AppStrings.t(lang, 'prEquityShock'),
                   controller: _eqCtrl,
                   min: -60,
                   max: 40,
@@ -1512,7 +1719,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Bond value shock (%)',
+                  label: AppStrings.t(lang, 'prBondShock'),
                   controller: _bondCtrl,
                   min: -30,
                   max: 20,
@@ -1525,7 +1732,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Interest-rate hike (%)',
+                  label: AppStrings.t(lang, 'prRateHike'),
                   controller: _rateCtrl,
                   min: 0,
                   max: 6,
@@ -1538,7 +1745,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Inflation assumption (%)',
+                  label: AppStrings.t(lang, 'prInflation'),
                   controller: _infCtrl,
                   min: 0,
                   max: 15,
@@ -1551,7 +1758,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                   },
                 ),
                 SliderNumberField(
-                  label: 'Unexpected withdrawal (INR)',
+                  label: AppStrings.t(lang, 'prWithdrawal'),
                   controller: _wdCtrl,
                   min: 0,
                   max: 1000000,
@@ -1564,12 +1771,12 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                 ),
                 Card(
                   child: ListTile(
-                    title: const Text(
-                      'Stressed Portfolio Value',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    title: Text(
+                      AppStrings.t(lang, 'prStressedValue'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     subtitle: Text(
-                      'Impact: ${AppFormatters.inr(stress['estimated_impact'] as num?, decimals: false)} • 1-yr real value: ${AppFormatters.compactInr(stress['inflation_adjusted_1y_value'] as num?)}',
+                      '${AppStrings.t(lang, 'prImpactLabel')}: ${AppFormatters.inr(stress['estimated_impact'] as num?, decimals: false)} • ${AppStrings.t(lang, 'prReal1y')}: ${AppFormatters.compactInr(stress['inflation_adjusted_1y_value'] as num?)}',
                     ),
                     trailing: Text(
                       AppFormatters.compactInr(
@@ -1586,6 +1793,7 @@ class _PortfolioRiskScreenState extends State<PortfolioRiskScreen> {
                 const SizedBox(height: 10),
                 _aiHandoffButton(
                   context,
+                  lang,
                   'Is my portfolio concentrated in one investment type and what happens if the market falls 20%? '
                   'Total value ${AppFormatters.inr(d['total_portfolio_value'] as num?, decimals: false)}, '
                   'risk label ${d['overall_risk_label']}, HHI ${d['hhi_concentration_index']}, '

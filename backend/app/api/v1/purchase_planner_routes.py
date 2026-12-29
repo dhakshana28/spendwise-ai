@@ -272,6 +272,78 @@ async def optimise_purchase(
     inp = _build_inputs(payload, store, user.uid)
     txns = store.list_docs(user.uid, "transactions") if payload.use_actual_user_data else []
     fc = forecast_expenses(txns, horizon_months=3, profile_monthly_income=inp.monthly_income) if txns else None
+
+    sts: dict[str, Any] | None = None
+    cal: dict[str, Any] | None = None
+    pr: dict[str, Any] | None = None
+    budget_ess_floor = 0.0
+    integration_adjustments: list[str] = []
+
+    if payload.use_actual_user_data:
+        from datetime import date as _d
+
+        from app.financial_engine.intelligent_features import (
+            analyze_portfolio_risk,
+            build_financial_calendar,
+            compute_budget_essential_total,
+            compute_safe_to_spend,
+        )
+        from app.utils.dates import month_key as _mk
+
+        accs = store.list_docs(user.uid, "financial_accounts")
+        assets = store.list_docs(user.uid, "assets")
+        liabs = store.list_docs(user.uid, "liabilities")
+        goals = store.list_docs(user.uid, "financial_goals")
+        prof = store.get_doc(user.uid, "financial_profile", "main")
+        saved_budget = store.get_doc(user.uid, "budgets", "current")
+
+        budget_ess_floor = compute_budget_essential_total(saved_budget)
+        if payload.essential_expenses is None and budget_ess_floor > inp.essential_expenses:
+            integration_adjustments.append(
+                f"Raised essential expenses floor from ₹{inp.essential_expenses:,.0f} to saved budget essentials "
+                f"₹{budget_ess_floor:,.0f} (excluding EMIs & savings to avoid double-counting)."
+            )
+            inp.essential_expenses = budget_ess_floor
+
+        sts = compute_safe_to_spend(
+            accounts=accs,
+            transactions=txns,
+            liabilities=liabs,
+            goals=goals,
+            profile=prof,
+            saved_budget=saved_budget,
+        )
+        if payload.emergency_reserve_required is None and sts["emergency_target"] > inp.emergency_reserve_required:
+            integration_adjustments.append(
+                f"Protected emergency reserve target raised to ₹{sts['emergency_target']:,.0f} from Safe-to-Spend analysis."
+            )
+            inp.emergency_reserve_required = float(sts["emergency_target"])
+
+        cal = build_financial_calendar(
+            month_str=_mk(_d.today()),
+            accounts=accs,
+            transactions=txns,
+            liabilities=liabs,
+            assets=assets,
+            goals=goals,
+            custom_events=store.list_docs(user.uid, "calendar_events"),
+            reviewed_events=store.list_docs(user.uid, "calendar_reviews"),
+        )
+        pr = analyze_portfolio_risk(assets=assets, accounts=accs)
+
+        if cal["shortfall_dates"]:
+            integration_adjustments.append(
+                f"Predictive Calendar flags cash-flow shortfall on {len(cal['shortfall_dates'])} date(s) "
+                f"(first: {cal['shortfall_dates'][0]})."
+            )
+        if pr.get("has_portfolio") and (
+            pr.get("overall_risk_label") == "High Concentration" or float(pr.get("liquidity_ratio_pct", 100.0)) < 20.0
+        ):
+            integration_adjustments.append(
+                f"Portfolio Risk flagged '{pr['overall_risk_label']}' (liquidity {pr['liquidity_ratio_pct']}%, "
+                f"HHI {pr['hhi_concentration_index']}); equity-heavy strategies carry warning penalties."
+            )
+
     result = optimise_capital_allocation(
         inp,
         priority_weights=payload.priority_weights,
@@ -281,6 +353,94 @@ async def optimise_purchase(
         include_stress=payload.include_stress,
         include_break_even=True,
     )
+
+    # Apply real Safe-to-Spend, Calendar shortfall & Portfolio Risk impacts directly to strategy feasibility/ranking.
+    if payload.use_actual_user_data and sts is not None and cal is not None and pr is not None:
+        high_conc = bool(
+            pr.get("has_portfolio")
+            and (pr.get("overall_risk_label") == "High Concentration" or float(pr.get("liquidity_ratio_pct", 100.0)) < 20.0)
+        )
+        has_cal_shortfall = bool(cal["shortfall_dates"])
+        for strat in result["strategies"]:
+            warnings = list(strat.get("warnings") or [])
+            violations = list(strat.get("violations") or [])
+            alloc = strat.get("allocation") or {}
+            loan_s = strat.get("loan_summary") or {}
+            new_emi = float(loan_s.get("monthly_emi") or 0.0)
+            upfront = float(alloc.get("down_payment") or 0.0) + float(alloc.get("upfront_fees") or 0.0)
+
+            # Safe-to-Spend affordability check on immediate shortfall
+            if float(sts["projected_shortfall"]) > 0 and upfront > 0:
+                warnings.append(
+                    f"Safe-to-Spend shortfall of ₹{sts['projected_shortfall']:,.0f} already exists before this purchase."
+                )
+            if has_cal_shortfall and (new_emi > 0 or upfront > 0):
+                warnings.append(
+                    f"Calendar predicts cash-flow shortfall ({cal['shortfall_dates'][0]}); buffer before committing."
+                )
+                strat["weighted_score"] = round(max(0.0, float(strat.get("weighted_score", 0.0)) - 4.0), 1)
+
+            # Enforce monthly Safe-to-Spend surplus protection when income is recorded
+            if inp.monthly_income > 0 and new_emi > 0:
+                monthly_headroom = inp.monthly_income - inp.essential_expenses - inp.discretionary_expenses - inp.existing_emi
+                if new_emi > monthly_headroom + 0.05:
+                    msg = (
+                        f"New EMI (₹{new_emi:,.0f}) exceeds remaining monthly surplus (₹{max(0.0, monthly_headroom):,.0f}) "
+                        "after essentials & existing EMIs."
+                    )
+                    if msg not in violations and not any("cash-flow shortfall" in v.lower() for v in violations):
+                        violations.append(msg)
+
+            # Portfolio risk warning & modest ranking adjustment for market-heavy strategies
+            equity_exposed = (
+                float(alloc.get("lump_sum_initial") or 0.0)
+                + float(alloc.get("swp_initial") or 0.0)
+                + float(alloc.get("monthly_sip") or 0.0)
+            )
+            if high_conc and equity_exposed > 0:
+                warnings.append(
+                    f"Existing portfolio risk is '{pr['overall_risk_label']}' "
+                    f"(liquidity {pr['liquidity_ratio_pct']}%) — diversify before adding more market-linked exposure."
+                )
+                strat["weighted_score"] = round(max(0.0, float(strat.get("weighted_score", 0.0)) - 3.0), 1)
+
+            strat["warnings"] = warnings
+            strat["violations"] = violations
+            strat["feasible"] = len(violations) == 0
+
+        # Re-sort & refresh feasible badges after integrated checks
+        result["strategies"].sort(key=lambda s: (s["feasible"], s["weighted_score"]), reverse=True)
+        feas = [s for s in result["strategies"] if s["feasible"]]
+        result["feasible_count"] = len(feas)
+        if feas:
+            result["best_by_criterion"]["balanced"] = feas[0]["strategy_key"]
+            result["best_by_criterion"]["highest_net_worth"] = max(
+                feas, key=lambda s: s["outcomes"]["final_post_tax_net_worth"]
+            )["strategy_key"]
+            result["best_by_criterion"]["lowest_borrowing_cost"] = min(
+                feas, key=lambda s: s["loan_summary"]["total_borrowing_cost"]
+            )["strategy_key"]
+            result["best_by_criterion"]["lowest_emi"] = min(
+                feas, key=lambda s: s["loan_summary"]["monthly_emi"]
+            )["strategy_key"]
+            result["best_by_criterion"]["max_liquidity"] = max(
+                feas, key=lambda s: s["outcomes"]["ending_liquid_cash"]
+            )["strategy_key"]
+        else:
+            result["best_by_criterion"] = {}
+
+        result["integrated_context"] = {
+            "safe_to_spend_monthly": sts["remaining_monthly_capacity"],
+            "safe_to_spend_shortfall": sts["projected_shortfall"],
+            "emergency_target_protected": inp.emergency_reserve_required,
+            "budget_essential_floor_applied": budget_ess_floor,
+            "calendar_outflows_current_month": cal["total_outflows"],
+            "calendar_shortfall_dates": cal["shortfall_dates"][:5],
+            "portfolio_risk_label": pr["overall_risk_label"],
+            "portfolio_liquidity_ratio_pct": pr["liquidity_ratio_pct"],
+            "integration_adjustments": integration_adjustments,
+        }
+
     if fc and fc.get("status") == "ok" and fc.get("forecasts"):
         result["ml_expense_forecast_context"] = {
             "source": "ml_expense_forecast",
@@ -299,42 +459,6 @@ async def optimise_purchase(
             "selected_model": "none",
             "months_of_history": fc.get("months_of_history", 0) if fc else 0,
             "note": "Insufficient expense history for ML forecasting; optimisation uses provided/recorded values.",
-        }
-    if payload.use_actual_user_data:
-        from datetime import date as _d
-
-        from app.financial_engine.intelligent_features import (
-            build_financial_calendar,
-            compute_safe_to_spend,
-        )
-        from app.utils.dates import month_key as _mk
-
-        accs = store.list_docs(user.uid, "financial_accounts")
-        liabs = store.list_docs(user.uid, "liabilities")
-        goals = store.list_docs(user.uid, "goals")
-        prof = store.get_doc(user.uid, "financial_profile", "main")
-        sts = compute_safe_to_spend(
-            accounts=accs,
-            transactions=txns,
-            liabilities=liabs,
-            goals=goals,
-            profile=prof,
-        )
-        cal = build_financial_calendar(
-            month_str=_mk(_d.today()),
-            accounts=accs,
-            transactions=txns,
-            liabilities=liabs,
-            assets=store.list_docs(user.uid, "assets"),
-            goals=goals,
-            custom_events=store.list_docs(user.uid, "calendar_events"),
-            reviewed_events=store.list_docs(user.uid, "calendar_reviews"),
-        )
-        result["integrated_context"] = {
-            "safe_to_spend_monthly": sts["remaining_monthly_capacity"],
-            "safe_to_spend_shortfall": sts["projected_shortfall"],
-            "calendar_outflows_current_month": cal["total_outflows"],
-            "calendar_shortfall_dates": cal["shortfall_dates"][:5],
         }
     if payload.save_simulation:
         sid = new_id("sim")

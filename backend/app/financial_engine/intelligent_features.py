@@ -72,6 +72,69 @@ def _category_spending_by_month(
     return {k: dict(v) for k, v in by_month.items()}, latest_map
 
 
+def _enrich_goal_monthly(goals: list[dict[str, Any]], ref_today: date) -> list[dict[str, Any]]:
+    """Populate `required_monthly_contribution` from raw `financial_goals` docs when absent."""
+    from app.financial_engine.investments import calculate_goal_metrics
+
+    enriched: list[dict[str, Any]] = []
+    for g in goals:
+        if g.get("required_monthly_contribution") is not None or g.get("monthly_target") is not None:
+            enriched.append(g)
+            continue
+        target_amt = float(g.get("target_amount") or 0.0)
+        td_raw = g.get("target_date")
+        if target_amt <= 0 or not td_raw:
+            enriched.append(g)
+            continue
+        try:
+            tdate = parse_date_flexible(str(td_raw))
+            months_rem = max(0, (tdate.year - ref_today.year) * 12 + (tdate.month - ref_today.month))
+            metrics = calculate_goal_metrics(
+                target_amount=target_amt,
+                existing_savings=float(g.get("existing_savings") or 0.0),
+                months_remaining=months_rem,
+                expected_inflation=float(g.get("expected_inflation") or 6.0),
+                expected_return=float(g.get("expected_return") or 8.0),
+            )
+            enriched.append({**g, **metrics})
+        except Exception:
+            enriched.append(g)
+    return enriched
+
+
+_BUDGET_EXCLUDED_NON_ESSENTIAL = {
+    "loan repayments",
+    "emi",
+    "loan emi",
+    "savings & investments",
+    "investments",
+    "savings",
+    "shopping",
+    "entertainment",
+    "dining",
+    "travel",
+}
+
+
+def compute_budget_essential_total(saved_budget: dict[str, Any] | None) -> float:
+    """Sum essential living category limits from saved budget, strictly excluding EMIs & savings."""
+    if not saved_budget or not saved_budget.get("categories"):
+        return 0.0
+    total = 0.0
+    for item in saved_budget.get("categories", []):
+        cat = str(item.get("category") or "").strip().lower()
+        if not cat or cat in _BUDGET_EXCLUDED_NON_ESSENTIAL:
+            continue
+        total += max(0.0, float(item.get("limit") or 0.0))
+    return float(round_inr(total))
+
+
+def _is_loan_expense_txn(txn: dict[str, Any]) -> bool:
+    """Detect EMI/loan payments mistakenly logged as generic `expense` to avoid double-counting."""
+    cat = str(txn.get("category") or "").strip().lower()
+    return cat in {"loan repayments", "emi", "loan emi"}
+
+
 # ==============================================================================
 # MODULE 12: AI SAFE-TO-SPEND ENGINE
 # ==============================================================================
@@ -82,6 +145,7 @@ def compute_safe_to_spend(
     liabilities: list[dict[str, Any]],
     goals: list[dict[str, Any]],
     profile: dict[str, Any] | None = None,
+    saved_budget: dict[str, Any] | None = None,
     today: date | None = None,
     salary_day_of_month: int = 1,
     unexpected_expense: float = 0.0,
@@ -94,6 +158,7 @@ def compute_safe_to_spend(
     """Estimate safe discretionary spending capacity without double-counting commitments."""
     ref_today = today or date.today()
     prof = profile or {}
+    goals = _enrich_goal_monthly(goals, ref_today)
 
     # 1. Real available liquid cash (excludes locked assets, credit card limits, overdrafts)
     available_liquid = _active_liquid_balance(accounts)
@@ -113,14 +178,18 @@ def compute_safe_to_spend(
         sum(
             int(t.get("amount_paise", 0))
             for t in cur_txns
-            if t.get("transaction_type") == "expense" and t.get("is_essential", True)
+            if t.get("transaction_type") == "expense"
+            and t.get("is_essential", True)
+            and not _is_loan_expense_txn(t)
         )
     )
     recorded_disc_cur = paise_to_float(
         sum(
             int(t.get("amount_paise", 0))
             for t in cur_txns
-            if t.get("transaction_type") == "expense" and not t.get("is_essential", True)
+            if t.get("transaction_type") == "expense"
+            and not t.get("is_essential", True)
+            and not _is_loan_expense_txn(t)
         )
     )
     recorded_loan_paid_cur = paise_to_float(
@@ -128,6 +197,7 @@ def compute_safe_to_spend(
             int(t.get("amount_paise", 0))
             for t in cur_txns
             if t.get("transaction_type") in {"loan_principal", "loan_interest"}
+            or (t.get("transaction_type") == "expense" and _is_loan_expense_txn(t))
         )
     )
     recorded_inv_paid_cur = paise_to_float(
@@ -176,6 +246,12 @@ def compute_safe_to_spend(
     else:
         ess_share = 0.70
     projected_essential_monthly = base_monthly_exp * ess_share
+    budget_essential_floor = compute_budget_essential_total(saved_budget)
+    if budget_essential_floor > projected_essential_monthly:
+        projected_essential_monthly = budget_essential_floor
+        ess_basis = "saved_budget_floor"
+    else:
+        ess_basis = "ml_forecast" if fc_total_exp is not None else "estimated"
     remaining_essential_est = max(0.0, projected_essential_monthly - recorded_essential_cur)
 
     # Emergency buffer protection target
@@ -272,7 +348,7 @@ def compute_safe_to_spend(
             {
                 "label": "Remaining Essential Living Expenses",
                 "amount": float(round_inr(remaining_essential_est)),
-                "basis": "ml_forecast" if fc_total_exp is not None else "estimated",
+                "basis": ess_basis,
             },
             {
                 "label": "Planned Savings & Investments (Goals/Extra)",
@@ -331,6 +407,7 @@ def generate_budget_proposal(
 ) -> dict[str, Any]:
     """Generate a personalized dynamic monthly budget proposal (NEVER auto-saves)."""
     prof = profile or {}
+    goals = _enrich_goal_monthly(goals, date.today())
     by_month, latest_map = _category_spending_by_month(transactions)
     n_months = len(by_month)
 

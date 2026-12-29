@@ -5,7 +5,7 @@ rules_version = '2';
 // ===============================================================
 //
 // Access Model:
-// - Strictly user-isolated under /users/{userId} and its 20 subcollections.
+// - Strictly user-isolated under /users/{userId} and its 24 subcollections.
 // - Default deny on all other paths. No unauthenticated or cross-user access.
 // - Firebase Admin SDK (used by the FastAPI backend) bypasses these rules.
 // - Parent existence check is intentionally NOT enforced on subcollections
@@ -134,12 +134,34 @@ rules_version = '2';
 //           biometric_lock_enabled, hide_balances, fiscal_year_start_month,
 //           preferences, created_at, updated_at
 //
+// Subcollection: users/{userId}/budgets/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, categories (req, list 1..50 of {category: str 1..80, limit: num 0..50000000}),
+//           created_at, updated_at
+//   Note: CEL cannot iterate arbitrary list lengths; item structure is enforced
+//         on categories[0] in rules, while the FastAPI backend validates every item.
+//
+// Subcollection: users/{userId}/calendar_events/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, title (req, 1..120), direction (req: inflow|outflow|milestone),
+//           amount (req, num 0..100000000), day_of_month (req, int 1..31),
+//           is_recurring (req, bool), event_date (opt, timestamp|ISO str|null),
+//           category (opt, 1..60), created_at, updated_at
+//
+// Subcollection: users/{userId}/calendar_reviews/{docId}
+//   Client Access: owner read, create, update, delete
+//   Fields: id, user_id, event_key (req, 1..120), status (req: confirmed|dismissed),
+//           override_day (opt, int 1..31|null), created_at, updated_at
+//
 // Backend-Managed Subcollections (Admin SDK bypasses rules):
 //   - statement_imports/{docId}: owner read & delete; client create/update denied
 //   - reports/{docId}:           owner read & delete; client create/update denied
 //   - predictions/{docId}:       owner read only; client writes denied
 //   - financial_health/{docId}:  owner read only; client writes denied
 //   - idempotency_keys/{docId}:  owner read only; client writes denied
+//   - anomaly_reviews/{docId}:   owner read only; client writes denied
+//                                (fields: id, user_id, transaction_id 1..120,
+//                                 status: confirmed|dismissed, created_at, updated_at)
 //
 // ===============================================================
 
@@ -786,6 +808,55 @@ service cloud.firestore {
         isValidOptionalMap(data, 'preferences', 30);
     }
 
+    function isValidBudgetCategoryItem(item) {
+      return item is map &&
+        item.keys().hasOnly(['category', 'limit']) &&
+        item.keys().hasAll(['category', 'limit']) &&
+        item.category is string && item.category.size() >= 1 && item.category.size() <= 80 &&
+        item.limit is number && item.limit >= 0 && item.limit <= 50000000;
+    }
+
+    function isValidBudget(data, userId, docId) {
+      let allowed = ['id', 'user_id', 'categories', 'created_at', 'updated_at'];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['categories']) &&
+        isValidBase(data, userId, docId) &&
+        data.categories is list &&
+        data.categories.size() >= 1 &&
+        data.categories.size() <= 50 &&
+        isValidBudgetCategoryItem(data.categories[0]);
+    }
+
+    function isValidCalendarEvent(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'title', 'direction', 'amount', 'day_of_month',
+        'is_recurring', 'event_date', 'category', 'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['title', 'direction', 'amount', 'day_of_month', 'is_recurring']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'title', 1, 120) &&
+        isValidRequiredEnum(data, 'direction', ['inflow', 'outflow', 'milestone']) &&
+        (data.amount is number && data.amount >= 0 && data.amount <= 100000000) &&
+        (data.day_of_month is int && data.day_of_month >= 1 && data.day_of_month <= 31) &&
+        (data.is_recurring is bool) &&
+        isValidOptionalTimestampOrIso(data, 'event_date') &&
+        isValidOptionalString(data, 'category', 1, 60);
+    }
+
+    function isValidCalendarReview(data, userId, docId) {
+      let allowed = [
+        'id', 'user_id', 'event_key', 'status', 'override_day',
+        'created_at', 'updated_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, ['event_key', 'status']) &&
+        isValidBase(data, userId, docId) &&
+        isValidRequiredString(data, 'event_key', 1, 120) &&
+        isValidRequiredEnum(data, 'status', ['confirmed', 'dismissed']) &&
+        isValidOptionalInt(data, 'override_day', 1, 31);
+    }
+
     // ===============================================================
     // User Root Document & Strictly Owned Subcollections
     // ===============================================================
@@ -970,6 +1041,39 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
+      match /budgets/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidBudget(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidBudget(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /calendar_events/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidCalendarEvent(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidCalendarEvent(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /calendar_reviews/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidCalendarReview(request.resource.data, userId, docId) &&
+          isValidCreatedAtOnCreate(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidCalendarReview(request.resource.data, userId, docId) &&
+          immutableBaseFieldsUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
       // --- Backend-Managed Subcollections (Admin SDK bypasses rules) ---
 
       match /statement_imports/{docId} {
@@ -995,6 +1099,11 @@ service cloud.firestore {
       }
 
       match /idempotency_keys/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      match /anomaly_reviews/{docId} {
         allow read: if isOwner(userId);
         allow create, update, delete: if false;
       }

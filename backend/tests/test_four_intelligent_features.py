@@ -227,3 +227,223 @@ def test_intelligent_api_routes_and_user_isolation(client: TestClient):
     )
     assert r_ai.status_code == 200
     assert "safe_to_spend_analysis" in r_ai.json()["verified_facts"]
+
+
+def test_safe_to_spend_no_emi_double_counting_when_logged_as_expense():
+    today_iso = date(2026, 6, 15).isoformat()
+    accounts = [{"id": "a1", "status": "active", "current_balance_paise": 200_000 * 100}]
+    liabilities = [{"id": "l1", "name": "Car Loan", "monthly_emi_paise": 15_000 * 100}]
+    # EMI mistakenly logged as generic expense with category "Loan repayments"
+    txns = [
+        {
+            "transaction_type": "expense",
+            "category": "Loan repayments",
+            "is_essential": True,
+            "amount_paise": 15_000 * 100,
+            "transaction_date": today_iso,
+        }
+    ]
+    res = compute_safe_to_spend(
+        accounts=accounts,
+        transactions=txns,
+        liabilities=liabilities,
+        goals=[],
+        profile={"monthly_take_home_salary": 80_000, "monthly_living_expenses_estimate": 25_000, "preferred_emergency_months": 3},
+        today=date(2026, 6, 15),
+    )
+    by_label = {b["label"]: b["amount"] for b in res["reserved_breakdown"]}
+    assert by_label["Remaining Loan EMIs & Cards"] == 0.0
+
+
+def test_purchase_optimiser_integrates_budget_sts_calendar_and_portfolio_risk(client: TestClient):
+    u = {"Authorization": "Bearer dev:u_integ_opt"}
+    client.post("/api/v1/accounts", headers=u, json={"bank_name": "SBI", "nickname": "Main", "opening_balance": 300000})
+    client.post(
+        "/api/v1/assets",
+        headers=u,
+        json={"name": "Small Cap Stock", "category": "stocks", "purchase_value": 400000, "current_value": 500000, "is_liquid": True},
+    )
+    client.post(
+        "/api/v1/liabilities",
+        headers=u,
+        json={"name": "Home Loan", "category": "home_loan", "outstanding_balance": 1000000, "monthly_emi": 20000, "annual_interest_rate": 8.5},
+    )
+    client.post(
+        "/api/v1/financial-profile",
+        headers=u,
+        json={
+            "monthly_take_home_salary": 90000,
+            "monthly_living_expenses_estimate": 20000,
+            "existing_obligations_estimate": 20000,
+            "preferred_emergency_months": 6,
+        },
+    )
+    # Budget includes 35k essentials + 20k Loan repayments (must NOT double count!) + 10k Savings
+    client.put(
+        "/api/v1/budgets/current",
+        headers=u,
+        json={
+            "categories": [
+                {"category": "Rent", "limit": 20000},
+                {"category": "Food", "limit": 15000},
+                {"category": "Loan repayments", "limit": 20000},
+                {"category": "Savings & investments", "limit": 10000},
+            ]
+        },
+    )
+    # Goal stored in `financial_goals` collection
+    client.post(
+        "/api/v1/goals",
+        headers=u,
+        json={"name": "Emergency Topup", "target_amount": 300000, "existing_savings": 50000, "target_date": "2028-12-31"},
+    )
+    # Heavy recurring calendar outflow that causes shortfall dates
+    client.post(
+        "/api/v1/calendar/events",
+        headers=u,
+        json={"title": "Annual Insurance", "direction": "outflow", "amount": 350000, "day_of_month": 10, "is_recurring": True},
+    )
+
+    r = client.post(
+        "/api/v1/planner/purchase/optimise",
+        headers=u,
+        json={
+            "purchase_purpose": "car",
+            "purchase_price": 800000,
+            "use_actual_user_data": True,
+            "horizon_months": 60,
+            "loan_annual_rate_pct": 9.5,
+            "loan_tenure_months": 60,
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    ic = body["integrated_context"]
+    # Essential floor MUST be 35,000 (Rent + Food), strictly excluding Loan repayments (20k) & Savings (10k)!
+    assert ic["budget_essential_floor_applied"] == 35000.0
+    assert ic["portfolio_risk_label"] == "High Concentration"
+    assert len(ic["calendar_shortfall_dates"]) >= 1
+    assert ic["emergency_target_protected"] >= 200000.0
+    assert len(ic["integration_adjustments"]) >= 3
+    # Equity-heavy & borrowing strategies carry real integrated warnings
+    all_warnings = [w for s in body["strategies"] for w in s.get("warnings", [])]
+    assert any("Calendar predicts cash-flow shortfall" in w for w in all_warnings)
+    assert any("High Concentration" in w for w in all_warnings)
+
+
+def test_ai_chat_executes_budget_calendar_and_financial_goals(client: TestClient):
+    u = {"Authorization": "Bearer dev:u_ai_intel"}
+    client.post("/api/v1/accounts", headers=u, json={"bank_name": "ICICI", "nickname": "Ops", "opening_balance": 150000})
+    client.put(
+        "/api/v1/budgets/current",
+        headers=u,
+        json={"categories": [{"category": "Food", "limit": 5000}, {"category": "Rent", "limit": 15000}]},
+    )
+    # Create an expense exceeding Food budget in current month
+    today_iso = date.today().isoformat()
+    client.post(
+        "/api/v1/transactions",
+        headers=u,
+        json={
+            "account_id": client.get("/api/v1/accounts", headers=u).json()[0]["id"],
+            "transaction_type": "expense",
+            "category": "Food",
+            "description": "Restaurants",
+            "amount": 6500,
+            "transaction_date": today_iso,
+        },
+    )
+    client.post(
+        "/api/v1/calendar/events",
+        headers=u,
+        json={"title": "Office Internet Bill", "direction": "outflow", "amount": 1200, "day_of_month": 18, "is_recurring": True},
+    )
+    client.post(
+        "/api/v1/goals",
+        headers=u,
+        json={"name": "New Laptop", "target_amount": 120000, "existing_savings": 20000, "target_date": "2027-12-31"},
+    )
+
+    # 1. Budget tool executes real evaluation
+    r_b = client.post(
+        "/api/v1/assistant/message",
+        headers=u,
+        json={"message": "How is my budget and am I overspending?", "include_financial_context": True, "consent_confirmed": True},
+    )
+    assert r_b.status_code == 200
+    ba = r_b.json()["verified_facts"]["budget_analysis"]
+    assert ba["has_saved_budget"] is True
+    assert ba["total_spent"] == 6500.0
+    assert any(a["category"] == "Food" and a["severity"] == "critical" for a in ba["alerts"])
+    assert "Budget Status" in r_b.json()["reply"]
+
+    # 2. Calendar tool includes real custom event
+    r_c = client.post(
+        "/api/v1/assistant/message",
+        headers=u,
+        json={"message": "What payments are coming up on my calendar next week?", "include_financial_context": True, "consent_confirmed": True},
+    )
+    assert r_c.status_code == 200
+    titles = [e["title"] for e in r_c.json()["verified_facts"]["calendar_analysis"]["upcoming_events"]]
+    assert "Office Internet Bill" in titles
+
+    # 3. Safe-to-Spend tool includes real `financial_goals` monthly contribution
+    r_s = client.post(
+        "/api/v1/assistant/message",
+        headers=u,
+        json={"message": "How much can I spend today?", "include_financial_context": True, "consent_confirmed": True},
+    )
+    assert r_s.status_code == 200
+    assert "safe_to_spend_analysis" in r_s.json()["verified_facts"]
+    assert "Safe-to-Spend" in r_s.json()["reply"]
+
+
+def test_calendar_event_update_reschedule_and_cross_user_isolation(client: TestClient):
+    u1 = {"Authorization": "Bearer dev:u_cal_1"}
+    u2 = {"Authorization": "Bearer dev:u_cal_2"}
+
+    created = client.post(
+        "/api/v1/calendar/events",
+        headers=u1,
+        json={"title": "Broadband", "direction": "outflow", "amount": 999, "day_of_month": 5, "is_recurring": True},
+    )
+    assert created.status_code == 201
+    ev_id = created.json()["id"]
+
+    # Cross-user edit/delete must return 404
+    assert (
+        client.put(
+            f"/api/v1/calendar/events/{ev_id}",
+            headers=u2,
+            json={"title": "Hacked", "direction": "outflow", "amount": 1, "day_of_month": 1, "is_recurring": True},
+        ).status_code
+        == 404
+    )
+    assert client.delete(f"/api/v1/calendar/events/{ev_id}", headers=u2).status_code == 404
+
+    # Owner edit succeeds
+    upd = client.put(
+        f"/api/v1/calendar/events/{ev_id}",
+        headers=u1,
+        json={"title": "Fiber Broadband", "direction": "outflow", "amount": 1199, "day_of_month": 12, "is_recurring": True},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["title"] == "Fiber Broadband"
+    assert upd.json()["amount"] == 1199.0
+
+    # Reschedule via review override_day reflects on calendar
+    ev_key = f"custom_{ev_id}_2026-12"
+    rev = client.post(
+        "/api/v1/calendar/events/review",
+        headers=u1,
+        json={"event_key": ev_key, "status": "confirmed", "override_day": 20},
+    )
+    assert rev.status_code == 200
+    cal = client.get("/api/v1/calendar?month=2026-12", headers=u1).json()
+    match = [e for e in cal["events"] if e["event_key"] == ev_key]
+    assert len(match) == 1
+    assert match[0]["event_date"] == "2026-12-20"
+
+    # Owner delete succeeds
+    assert client.delete(f"/api/v1/calendar/events/{ev_id}", headers=u1).status_code == 200
+
