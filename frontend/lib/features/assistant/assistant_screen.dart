@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
@@ -25,6 +26,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   String? _conversationId;
   bool _shareContext = true;
   bool _sending = false;
+  String _sendingStatus = 'Analysing your question...';
   bool _initialPromptSent = false;
   int _reqSeq = 0;
 
@@ -136,7 +138,26 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     }
   }
 
-  Future<void> _send([String? preset]) async {
+  String _friendlyError(Object e) {
+    if (e is ApiException) {
+      if (e.code == 'cold_start' || e.code == 'timeout') {
+        return 'The server is starting. This may take a little longer.';
+      }
+      if (e.code == 'network_error') {
+        return 'Please check your internet connection and retry.';
+      }
+      if (e.code == 'auth_failed' || e.statusCode == 401) {
+        return 'Your session has expired. Please sign in again.';
+      }
+      if (e.statusCode == 429) {
+        return 'The AI service is currently busy. Please retry shortly.';
+      }
+      return 'AI responses are temporarily unavailable. You can still use the financial planners.';
+    }
+    return 'AI responses are temporarily unavailable. You can still use the financial planners.';
+  }
+
+  Future<void> _send([String? preset, bool isRetry = false]) async {
     final raw = preset ?? _inputCtrl.text;
     final text = raw.trim();
     if (text.isEmpty || _sending) return;
@@ -151,16 +172,27 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
 
     final seq = ++_reqSeq;
     final activeUid = _lastUid;
-    _inputCtrl.clear();
+    final api = context.read<AuthController>().api;
+    if (!isRetry) {
+      _inputCtrl.clear();
+    }
     setState(() {
-      _messages.add({'role': 'user', 'text': text});
+      if (isRetry &&
+          _messages.isNotEmpty &&
+          _messages.last['isError'] == true) {
+        _messages.removeLast();
+      } else {
+        _messages.add({'role': 'user', 'text': text});
+      }
       _sending = true;
+      _sendingStatus = 'Connecting to the server...';
     });
     _scrollToBottom();
 
     try {
+      setState(() => _sendingStatus = 'Analysing your question...');
       final res =
-          await context.read<AuthController>().api.post(
+          await api.post(
                 '/assistant/message',
                 data: {
                   'message': text,
@@ -181,23 +213,24 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           'warning': res['warning'],
           'suggested_screen': res['suggested_screen'],
         });
-        _sending = false;
       });
       _scrollToBottom();
-    } catch (_) {
+    } catch (e) {
       if (!mounted || seq != _reqSeq || _lastUid != activeUid) return;
       setState(() {
         _messages.add({
           'role': 'assistant',
-          'text':
-              'The AI assistant is temporarily unavailable. You can retry or use the financial calculators in Planner.',
+          'text': _friendlyError(e),
           'mode': 'unavailable',
           'isError': true,
           'retryPrompt': text,
         });
-        _sending = false;
       });
       _scrollToBottom();
+    } finally {
+      if (mounted && seq == _reqSeq && _lastUid == activeUid) {
+        setState(() => _sending = false);
+      }
     }
   }
 
@@ -328,9 +361,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 10),
-                                const Text(
-                                  'Analyzing verified figures...',
-                                  style: TextStyle(fontSize: 12.5),
+                                Text(
+                                  _sendingStatus,
+                                  style: const TextStyle(fontSize: 12.5),
                                 ),
                               ],
                             ),
@@ -523,7 +556,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                         ),
                                         onPressed: _sending
                                             ? null
-                                            : () => _send(retryPrompt),
+                                            : () => _send(retryPrompt, true),
                                         child: const Text('Retry'),
                                       ),
                                   ],

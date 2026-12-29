@@ -32,6 +32,71 @@ logger = logging.getLogger(__name__)
 _UNAVAILABLE_MODELS: set[str] = set()
 
 
+def needs_financial_context(question: str) -> bool:
+    """Return False for simple greetings & pure concept questions to avoid slow Firestore reads."""
+    low = (question or "").strip().lower()
+    if not low:
+        return False
+    words = re.findall(r"[a-z]+", low)
+    if len(words) <= 3 and set(words) <= {
+        "hi",
+        "hello",
+        "hey",
+        "vanakkam",
+        "good",
+        "morning",
+        "evening",
+        "afternoon",
+        "thanks",
+        "thank",
+        "you",
+        "ok",
+        "okay",
+        "bye",
+    }:
+        return False
+    pure_meta = (
+        "what can you do",
+        "who are you",
+        "help me",
+        "how do you work",
+        "explain sip",
+        "explain fd",
+        "explain rd",
+        "explain swp",
+        "explain stp",
+        "explain emi",
+        "explain apr",
+        "difference between",
+    )
+    personal_signals = (
+        "my ",
+        "i have",
+        "i earn",
+        "can i",
+        "afford",
+        "salary",
+        "expense",
+        "income",
+        "account",
+        "balance",
+        "dicgc",
+        "sweep",
+        "credit card",
+        "retire",
+        "child",
+        "enaku",
+        "ennoda",
+        "lakh",
+        "crore",
+        "₹",
+        "rs",
+    )
+    if any(p in low for p in pure_meta) and not any(s in low for s in personal_signals):
+        return False
+    return True
+
+
 def _mask_sensitive_numbers(text: str) -> str:
     """Mask long digit sequences that could resemble bank account/card numbers or OTPs."""
     return re.sub(r"\b\d{10,18}\b", "[REDACTED_NUMBER]", text)
@@ -521,7 +586,7 @@ def generate_assistant_reply(
             "4. Never guarantee investment returns or loan approval.\n"
             "5. Never claim to execute real bank transactions, change balances, or delete records.\n"
             "6. Format INR numbers strictly with Indian commas (1 lakh = ₹1,00,000; 10 lakh = ₹10,00,000).\n"
-            "7. If USER_QUESTION is written in Tamil or Tanglish (Tamil in English letters), reply clearly in easy Tamil/Tanglish while keeping INR figures and common abbreviations (EMI, FD, RD, SIP, STP, SWP, APR).\n"
+            "7. Match the exact language of USER_QUESTION: if written in English, reply ONLY in clear, simple English (never switch to Tamil or Tanglish). Reply in Tamil or Tanglish ONLY when USER_QUESTION itself uses Tamil script or Tanglish words (e.g., 'enaku', 'iruku', 'kadan', 'enna', 'panna'). Keep INR figures and common abbreviations (EMI, FD, RD, SIP, STP, SWP, APR).\n"
             "8. Keep explanations concise, structured, and easy to act on."
         )
         # Include recent sanitized turns for follow-up continuity (strictly same user/conversation).
@@ -560,7 +625,7 @@ def generate_assistant_reply(
         data: dict[str, Any] | None = None
         used_model = candidate_models[0]
         last_exc: Exception | None = None
-        per_model_timeout = min(12.0, float(settings.gemini_timeout_seconds))
+        per_model_timeout = min(20.0, float(settings.gemini_timeout_seconds))
         with httpx.Client(timeout=per_model_timeout) as client:
             for model_name in candidate_models:
                 url = (
@@ -572,6 +637,11 @@ def generate_assistant_reply(
                     if res.status_code == 404:
                         _UNAVAILABLE_MODELS.add(model_name)
                     if res.status_code in {404, 429, 503} and model_name != candidate_models[-1]:
+                        if res.status_code == 429:
+                            import time
+                            ra = res.headers.get("Retry-After")
+                            if ra and ra.isdigit():
+                                time.sleep(min(2.5, float(ra)))
                         logger.warning(
                             "Gemini model '%s' returned HTTP %s; trying next supported model.",
                             model_name,
@@ -582,6 +652,16 @@ def generate_assistant_reply(
                     data = res.json()
                     used_model = model_name
                     break
+                except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
+                    last_exc = net_exc
+                    if model_name != candidate_models[-1]:
+                        logger.warning(
+                            "Gemini model '%s' transient %s; trying next supported model.",
+                            model_name,
+                            type(net_exc).__name__,
+                        )
+                        continue
+                    raise
                 except httpx.HTTPStatusError as http_exc:
                     last_exc = http_exc
                     if http_exc.response.status_code == 404:
@@ -607,17 +687,32 @@ def generate_assistant_reply(
         }
     except Exception as exc:
         detail = type(exc).__name__
+        status_code = None
         if hasattr(exc, "response") and getattr(exc, "response", None) is not None:
-            detail = f"{detail} HTTP {exc.response.status_code}"
+            status_code = int(exc.response.status_code)
+            detail = f"{detail} HTTP {status_code}"
         logger.warning("Gemini request failed (%s); returning deterministic fallback.", detail)
+        if status_code == 429:
+            err_code = "rate_limit"
+            warn = "The AI service is currently busy. Please retry shortly. Showing verified calculation summary instead."
+        elif status_code in {401, 403}:
+            err_code = "auth_error"
+            warn = "AI provider authentication failed on the server. Showing verified calculation summary instead."
+        elif "Timeout" in type(exc).__name__:
+            err_code = "timeout"
+            warn = "The AI service took too long to respond. Please retry. Showing verified calculation summary instead."
+        else:
+            err_code = "provider_error"
+            warn = "AI responses are temporarily unavailable. You can still use the financial planners. Showing verified calculation summary instead."
         return {
             "reply": _deterministic_fallback(clean_question, facts, use_context),
             "mode": "deterministic_fallback",
             "model": None,
+            "error_code": err_code,
             "context_shared": use_context,
             "suggested_screen": facts.get("suggested_screen"),
             "verified_facts": facts if use_context else {
                 k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error"}
             },
-            "warning": "The AI assistant is temporarily unavailable. Showing verified calculation summary instead.",
+            "warning": warn,
         }

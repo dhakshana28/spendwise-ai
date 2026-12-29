@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../core/network/api_client.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/user_data_cache.dart';
+import '../../core/validators/validators.dart';
 import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
@@ -818,6 +820,9 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
   String _risk = 'moderate';
   bool _loading = true;
   bool _saving = false;
+  bool _dirty = false;
+  String? _loadError;
+  String? _saveError;
 
   @override
   void initState() {
@@ -836,54 +841,132 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    try {
-      final res = await context.read<AuthController>().api.get('/profile');
-      if (res is Map<String, dynamic> && mounted) {
-        _nameCtrl.text = res['full_name']?.toString() ?? '';
-        _salaryCtrl.text = (res['monthly_take_home_salary'] ?? 0).toString();
-        _addIncCtrl.text = (res['additional_monthly_income'] ?? 0).toString();
-        _expCtrl.text = (res['monthly_living_expenses_estimate'] ?? 0)
-            .toString();
-        _obCtrl.text = (res['existing_obligations_estimate'] ?? 0).toString();
-        _emMonthsCtrl.text = (res['preferred_emergency_months'] ?? 6)
-            .toString();
-        _empType = res['employment_type']?.toString() ?? 'salaried';
-        _risk = res['risk_tolerance']?.toString() ?? 'moderate';
+  Future<void> _load({bool showSpinner = false}) async {
+    final auth = context.read<AuthController>();
+    final uid = auth.userId;
+    if (uid != null && !showSpinner) {
+      final cached = await UserDataCache.get(uid, 'financial_profile');
+      if (cached != null && mounted) {
+        _applyProfile(cached);
+        setState(() => _loading = false);
       }
-    } catch (_) {}
-    if (mounted) setState(() => _loading = false);
+    }
+    if (showSpinner && mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final res = await auth.api.get('/profile');
+      if (!mounted) return;
+      if (res is Map) {
+        final map = Map<String, dynamic>.from(res);
+        if (uid != null) {
+          await UserDataCache.put(uid, 'financial_profile', map);
+        }
+        if (!_dirty) _applyProfile(map);
+      }
+      setState(() {
+        _loadError = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is ApiException
+          ? e.message
+          : 'Could not load your profile. Check your connection and retry.';
+      setState(() {
+        _loadError = msg;
+        _loading = false;
+      });
+    }
+  }
+
+  void _applyProfile(Map<String, dynamic> res) {
+    _nameCtrl.text = res['full_name']?.toString() ?? '';
+    _salaryCtrl.text = (res['monthly_take_home_salary'] ?? 0).toString();
+    _addIncCtrl.text = (res['additional_monthly_income'] ?? 0).toString();
+    _expCtrl.text = (res['monthly_living_expenses_estimate'] ?? 0).toString();
+    _obCtrl.text = (res['existing_obligations_estimate'] ?? 0).toString();
+    _emMonthsCtrl.text = (res['preferred_emergency_months'] ?? 6).toString();
+    final emp = res['employment_type']?.toString() ?? 'salaried';
+    if (const {
+      'salaried',
+      'self_employed',
+      'irregular',
+      'student',
+      'retired',
+    }.contains(emp)) {
+      _empType = emp;
+    }
+    final rk = res['risk_tolerance']?.toString() ?? 'moderate';
+    if (const {'conservative', 'moderate', 'aggressive'}.contains(rk)) {
+      _risk = rk;
+    }
   }
 
   Future<void> _save() async {
-    if (_nameCtrl.text.trim().isEmpty) {
+    if (_saving) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Full name is required')));
+      ).showSnackBar(const SnackBar(content: Text('Full name is required.')));
       return;
     }
-    setState(() => _saving = true);
-    try {
-      await context.read<AuthController>().api.put(
-        '/profile',
-        data: {
-          'full_name': _nameCtrl.text.trim(),
-          'employment_type': _empType,
-          'monthly_take_home_salary':
-              double.tryParse(_salaryCtrl.text.trim()) ?? 0,
-          'additional_monthly_income':
-              double.tryParse(_addIncCtrl.text.trim()) ?? 0,
-          'monthly_living_expenses_estimate':
-              double.tryParse(_expCtrl.text.trim()) ?? 0,
-          'existing_obligations_estimate':
-              double.tryParse(_obCtrl.text.trim()) ?? 0,
-          'preferred_emergency_months':
-              int.tryParse(_emMonthsCtrl.text.trim()) ?? 6,
-          'risk_tolerance': _risk,
-        },
+    final salary = AppValidators.parseFiniteAmount(_salaryCtrl.text) ?? -1;
+    final addInc = AppValidators.parseFiniteAmount(_addIncCtrl.text) ?? -1;
+    final exp = AppValidators.parseFiniteAmount(_expCtrl.text) ?? -1;
+    final ob = AppValidators.parseFiniteAmount(_obCtrl.text) ?? -1;
+    final emMo = int.tryParse(_emMonthsCtrl.text.trim()) ?? -1;
+    if (salary < 0 ||
+        addInc < 0 ||
+        exp < 0 ||
+        ob < 0 ||
+        emMo < 1 ||
+        emMo > 36) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Enter valid non-negative INR amounts and emergency coverage between 1–36 months.',
+          ),
+        ),
       );
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    final auth = context.read<AuthController>();
+    final uid = auth.userId;
+    final payload = {
+      'full_name': name,
+      'employment_type': _empType,
+      'monthly_take_home_salary': salary,
+      'additional_monthly_income': addInc,
+      'monthly_living_expenses_estimate': exp,
+      'existing_obligations_estimate': ob,
+      'preferred_emergency_months': emMo,
+      'risk_tolerance': _risk,
+    };
+    try {
+      final saved = await auth.api.put('/profile', data: payload);
+      if (saved is Map && uid != null) {
+        await UserDataCache.put(
+          uid,
+          'financial_profile',
+          Map<String, dynamic>.from(saved),
+        );
+      }
+      if (name.isNotEmpty) {
+        auth.displayName = name;
+      }
       if (mounted) {
-        context.read<AuthController>().triggerRefresh();
+        _dirty = false;
+        auth.triggerRefresh();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Financial profile saved.')),
         );
@@ -891,9 +974,13 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
       }
     } catch (e) {
       if (mounted) {
+        final msg = e is ApiException
+            ? e.message
+            : 'Could not save your profile. Please retry.';
+        setState(() => _saveError = msg);
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(e.toString())));
+        ).showSnackBar(SnackBar(content: Text(msg)));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -909,6 +996,29 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (_loadError != null) ...[
+                  ErrorBannerView(
+                    message: _loadError!,
+                    onRetry: () => _load(showSpinner: true),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                if (_saveError != null) ...[
+                  Card(
+                    color: AppColors.expense.withValues(alpha: 0.1),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        _saveError!,
+                        style: const TextStyle(
+                          color: AppColors.expense,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 const DisclaimerChip(
                   text:
                       'Profile estimates are stored separately from actual recorded transactions to prevent double counting.',
@@ -916,6 +1026,7 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
                 const SizedBox(height: 14),
                 TextField(
                   controller: _nameCtrl,
+                  onChanged: (_) => _dirty = true,
                   decoration: const InputDecoration(labelText: 'Full Name'),
                 ),
                 const SizedBox(height: 12),
@@ -1011,7 +1122,24 @@ class _FinancialProfileScreenState extends State<FinancialProfileScreen> {
                 const SizedBox(height: 20),
                 FilledButton(
                   onPressed: _saving ? null : _save,
-                  child: const Text('Save Financial Profile'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_saving) ...[
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Text(_saving ? 'Saving...' : 'Save Financial Profile'),
+                    ],
+                  ),
                 ),
               ],
             ),

@@ -25,6 +25,7 @@ import 'package:spendwise_ai/features/planner/financial_glossary_screen.dart';
 import 'package:spendwise_ai/features/planner/integrated_tools_sheets.dart';
 import 'package:spendwise_ai/features/planner/planner_hub_screen.dart';
 import 'package:spendwise_ai/features/planner/smart_purchase_planner_screen.dart';
+import 'package:spendwise_ai/features/profile/profile_screens.dart';
 import 'package:spendwise_ai/providers/app_providers.dart';
 import 'package:spendwise_ai/shared/widgets/common_widgets.dart';
 
@@ -1836,6 +1837,52 @@ void main() {
         await tester.tap(find.text('Model Information (Actual ML Metadata)'));
         await tester.pumpAndSettle();
         expect(find.textContaining('553'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'FinancialProfileScreen loads instantly from UID cache and displays retryable error on failure',
+      (tester) async {
+        await UserDataCache.put('uid_prof', 'financial_profile', {
+          'full_name': 'Cached Priya',
+          'employment_type': 'salaried',
+          'monthly_take_home_salary': 85000,
+          'additional_monthly_income': 0,
+          'monthly_living_expenses_estimate': 32000,
+          'existing_obligations_estimate': 5000,
+          'preferred_emergency_months': 6,
+          'risk_tolerance': 'moderate',
+        });
+        final mockHttp = MockClient(
+          (_) async => http.Response(
+            jsonEncode({'detail': 'Temporary outage'}),
+            500,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+        final api = ApiClient(
+          secureStorage: _FakeSecureStorage(),
+          httpClient: mockHttp,
+          baseUrl: AppConstants.productionApiBaseUrl,
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_prof',
+          email: 'priya@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const FinancialProfileScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Cached Priya'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

@@ -442,5 +442,17 @@ def test_ml_model_info_anomaly_review_and_purchase_forecast_context(client: Test
     assert "ml_expense_forecast_context" in r_opt.json()
 
 
+def test_ai_context_gating_skips_greetings_and_keeps_personal_queries():
+    from app.ai_assistant.assistant import needs_financial_context
+
+    assert needs_financial_context("Hi.") is False
+    assert needs_financial_context("What can you do?") is False
+    assert needs_financial_context("Explain SIP in simple language.") is False
+    assert needs_financial_context("Analyse my monthly expenses.") is True
+    assert needs_financial_context("Can I afford a 10 lakh car?") is True
+    assert needs_financial_context("Enaku 5 lakh iruku, enna financial options iruku?") is True
+
+
+
 
 

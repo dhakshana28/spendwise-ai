@@ -6,7 +6,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.ai_assistant.assistant import generate_assistant_reply
+from app.ai_assistant.assistant import generate_assistant_reply, needs_financial_context
 from app.config.india_financial_rules import get_rules_metadata
 from app.config.settings import Settings, get_settings
 from app.financial_engine.india_planning import (
@@ -519,11 +519,11 @@ async def assistant_message(
 ):
     user_settings = store.get_doc(user.uid, "settings", "main") or {}
     consent = bool(payload.consent_confirmed or user_settings.get("ai_data_consent"))
-    use_ctx = payload.include_financial_context and consent
-    snapshot = compute_financial_snapshot(store, user.uid) if use_ctx else {}
-    accounts = store.list_docs(user.uid, "financial_accounts") if use_ctx else None
-    assets = store.list_docs(user.uid, "assets") if use_ctx else None
-    liabilities = store.list_docs(user.uid, "liabilities") if use_ctx else None
+    wants_ctx = payload.include_financial_context and consent and needs_financial_context(payload.message)
+    snapshot = compute_financial_snapshot(store, user.uid) if wants_ctx else {}
+    accounts = store.list_docs(user.uid, "financial_accounts") if wants_ctx else None
+    assets = store.list_docs(user.uid, "assets") if wants_ctx else None
+    liabilities = store.list_docs(user.uid, "liabilities") if wants_ctx else None
 
     conv_id = payload.conversation_id or new_id("conv")
     existing = store.get_doc(user.uid, "ai_conversations", conv_id) or {"id": conv_id, "messages": []}
@@ -533,7 +533,7 @@ async def assistant_message(
         settings=settings,
         question=payload.message,
         snapshot=snapshot,
-        include_context=payload.include_financial_context,
+        include_context=wants_ctx,
         consent_confirmed=consent,
         conversation_history=history,
         accounts=accounts,
