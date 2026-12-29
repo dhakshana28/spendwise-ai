@@ -80,6 +80,16 @@ def needs_financial_context(question: str) -> bool:
         "income",
         "account",
         "balance",
+        "spend today",
+        "budget",
+        "upcoming",
+        "next week",
+        "next month",
+        "calendar",
+        "due",
+        "portfolio",
+        "concentrated",
+        "market falls",
         "dicgc",
         "sweep",
         "credit card",
@@ -402,6 +412,69 @@ def compute_verified_facts(
         suggested_screen = "Planner → Goals → Child Future Planner"
     elif any(k in low for k in ("ladder", "bond", "ppf", "nsc", "kvp", "scss", "pomis", "sip", "fd", "rd", "swp", "options iruku")):
         suggested_screen = "Planner → Investment Calculators"
+    elif any(k in low for k in ("spend today", "safe to spend", "safe-to-spend", "buy a phone", "spend this month", "selavu panna")):
+        suggested_screen = "Home → Safe-to-Spend"
+        from app.financial_engine.intelligent_features import compute_safe_to_spend
+        if accounts is not None:
+            sts = compute_safe_to_spend(
+                accounts=accounts,
+                transactions=[],
+                liabilities=liabilities or [],
+                goals=[],
+                profile=profile_est,
+            )
+            facts["safe_to_spend_analysis"] = {
+                "safe_to_spend_today": sts["safe_to_spend_today"],
+                "remaining_weekly_capacity": sts["remaining_weekly_capacity"],
+                "remaining_monthly_capacity": sts["remaining_monthly_capacity"],
+                "until_next_payday_capacity": sts["until_next_payday_capacity"],
+                "projected_shortfall": sts["projected_shortfall"],
+                "summary_message": sts["summary_message"],
+            }
+    elif any(k in low for k in ("budget", "overspend", "exceeded")):
+        suggested_screen = "Home → Budget Planner"
+    elif any(k in low for k in ("next week", "coming up", "upcoming", "calendar", "due date", "next month's emi", "next month emi")):
+        suggested_screen = "Planner → Financial Calendar"
+        from datetime import date as _d
+
+        from app.financial_engine.intelligent_features import build_financial_calendar
+        from app.utils.dates import month_key as _mk
+        if accounts is not None:
+            cal = build_financial_calendar(
+                month_str=_mk(_d.today()),
+                accounts=accounts,
+                transactions=[],
+                liabilities=liabilities or [],
+                assets=assets or [],
+                goals=[],
+                custom_events=[],
+                reviewed_events=[],
+            )
+            facts["calendar_analysis"] = {
+                "month": cal["month"],
+                "total_outflows": cal["total_outflows"],
+                "total_inflows": cal["total_inflows"],
+                "shortfall_dates": cal["shortfall_dates"][:5],
+                "upcoming_events": cal["events"][:6],
+            }
+    elif any(k in low for k in ("portfolio", "concentrated", "market falls", "diversified", "investment risk")):
+        suggested_screen = "Accounts → Portfolio Risk"
+        from app.financial_engine.intelligent_features import analyze_portfolio_risk
+        if accounts is not None and assets is not None:
+            shock = -20.0 if ("fall" in low or "drop" in low or "crash" in low) else 0.0
+            pr = analyze_portfolio_risk(
+                assets=assets,
+                accounts=accounts,
+                equity_shock_pct=shock,
+            )
+            facts["portfolio_risk_analysis"] = {
+                "total_portfolio_value": pr["total_portfolio_value"],
+                "overall_risk_label": pr["overall_risk_label"],
+                "hhi_concentration_index": pr["hhi_concentration_index"],
+                "liquidity_ratio_pct": pr["liquidity_ratio_pct"],
+                "risk_flags": pr["risk_flags"][:4],
+                "stressed_value_if_minus_20pct": pr["stress_simulation"]["stressed_portfolio_value"] if shock != 0 else None,
+            }
     elif any(k in low for k in ("flat rate", "reducing balance", "compare loan")):
         suggested_screen = "Planner → Loan Planner → Flat vs Reducing"
     elif any(k in low for k in ("car", "home", "house", "buy", "purchase", "prepay", "kadan", "afford panna", "loan afford")):

@@ -20,6 +20,7 @@ import 'package:spendwise_ai/features/analytics/analytics_screens.dart';
 import 'package:spendwise_ai/features/assistant/assistant_screen.dart';
 import 'package:spendwise_ai/features/authentication/auth_screens.dart';
 import 'package:spendwise_ai/features/dashboard/home_dashboard_screen.dart';
+import 'package:spendwise_ai/features/intelligent/intelligent_screens.dart';
 import 'package:spendwise_ai/features/planner/financial_education_widgets.dart';
 import 'package:spendwise_ai/features/planner/financial_glossary_screen.dart';
 import 'package:spendwise_ai/features/planner/integrated_tools_sheets.dart';
@@ -2080,6 +2081,218 @@ void main() {
           find.text('Baseline vs Stressed Emergency Fund'),
           findsOneWidget,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Modules 12-15 Intelligent Financial Screens UI', () {
+    testWidgets(
+      'SafeToSpendScreen renders capacity grid, reserved breakdown, sliders & zero overflows on 360dp dark mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'available_liquid_cash': 250000.0,
+            'safe_to_spend_today': 2100.0,
+            'remaining_weekly_capacity': 14700.0,
+            'remaining_monthly_capacity': 31500.0,
+            'until_next_payday_capacity': 31500.0,
+            'days_to_payday': 15,
+            'projected_shortfall': 0.0,
+            'summary_message': 'Available above bills & emergency target.',
+            'reserved_breakdown': [
+              {
+                'label': 'Remaining Loan EMIs & Cards',
+                'amount': 15000.0,
+                'basis': 'confirmed',
+              },
+            ],
+            'disclaimer': 'Planning estimate only.',
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_sts',
+          email: 'sts@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const SafeToSpendScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Estimated Safe to Spend Today'), findsOneWidget);
+        expect(find.text('Why Money Is Reserved'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'BudgetPlannerScreen shows saved category progress bars & overrun alerts cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'has_saved_budget': true,
+            'month': '2026-12',
+            'total_budget': 40000.0,
+            'total_spent': 28000.0,
+            'remaining_budget': 12000.0,
+            'estimated_month_end_spend': 42000.0,
+            'categories': [
+              {
+                'category': 'Shopping',
+                'limit': 8000.0,
+                'spent': 9500.0,
+                'remaining': -1500.0,
+                'utilization_pct': 118.8,
+                'estimated_month_end_spend': 11000.0,
+                'status': 'exceeded',
+              },
+            ],
+            'alerts': [
+              {
+                'severity': 'critical',
+                'category': 'Shopping',
+                'message': 'Shopping budget exceeded.',
+              },
+            ],
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_bgt',
+          email: 'bgt@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const BudgetPlannerScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Exceeded'), findsOneWidget);
+        expect(find.text('Shopping budget exceeded.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'FinancialCalendarScreen renders daily balance chart, inferred events & shortfall banner',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'month': '2026-12',
+            'total_inflows': 80000.0,
+            'total_outflows': 45000.0,
+            'shortfall_dates': ['2026-12-20'],
+            'daily_projection': [
+              {'day': 1, 'projected_balance': 50000.0, 'is_shortfall': false},
+              {'day': 20, 'projected_balance': -5000.0, 'is_shortfall': true},
+            ],
+            'events': [
+              {
+                'event_key': 'inf_netflix_2026-12',
+                'title': 'Netflix Plan',
+                'direction': 'outflow',
+                'amount': 649.0,
+                'event_date': '2026-12-15',
+                'event_type': 'inferred_recurring',
+                'confidence': 0.85,
+              },
+            ],
+            'disclaimer': 'Inferred events never auto-create transactions.',
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_cal',
+          email: 'cal@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const FinancialCalendarScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Daily Projected Balance'), findsOneWidget);
+        expect(find.text('Confirm'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'PortfolioRiskScreen renders donut chart, concentration flags & stress sliders cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (_) => {
+            'has_portfolio': true,
+            'total_portfolio_value': 1000000.0,
+            'overall_risk_label': 'High Concentration',
+            'liquidity_ratio_pct': 80.0,
+            'hhi_concentration_index': 6800.0,
+            'allocation': [
+              {'category': 'stocks', 'value': 800000.0, 'percentage': 80.0},
+              {'category': 'ppf', 'value': 200000.0, 'percentage': 20.0},
+            ],
+            'risk_flags': [
+              {
+                'severity': 'warning',
+                'title': 'High Asset-Class Concentration',
+                'detail': '80% in stocks.',
+              },
+            ],
+            'stress_simulation': {
+              'stressed_portfolio_value': 840000.0,
+              'estimated_impact': -160000.0,
+              'inflation_adjusted_1y_value': 792452.0,
+            },
+            'methodology_note': 'Rule-based risk assessment only.',
+          },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_pr',
+          email: 'pr@example.com',
+        );
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AuthController>.value(
+            value: auth,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const PortfolioRiskScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('High Concentration'), findsOneWidget);
+        expect(find.text('Risk & Concentration Flags'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

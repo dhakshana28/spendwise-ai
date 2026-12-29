@@ -9,6 +9,7 @@ import '../../l10n/app_strings.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../analytics/analytics_screens.dart';
+import '../intelligent/intelligent_screens.dart';
 import '../planner/smart_purchase_planner_screen.dart';
 import '../profile/profile_screens.dart';
 import '../transactions/transactions_screen.dart';
@@ -562,6 +563,32 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   Icons.swap_horiz_rounded,
                   'Accounts & Transfer',
                   () => widget.onNavigateTab(1),
+                ),
+                _actionChip(
+                  context,
+                  Icons.account_balance_wallet_outlined,
+                  'Safe-to-Spend',
+                  () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const SafeToSpendScreen(),
+                      ),
+                    );
+                  },
+                ),
+                _actionChip(
+                  context,
+                  Icons.donut_small_outlined,
+                  'Budget Plan',
+                  () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const BudgetPlannerScreen(),
+                      ),
+                    );
+                  },
                 ),
                 _actionChip(
                   context,

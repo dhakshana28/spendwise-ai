@@ -10,7 +10,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import data_routes, planning_routes, purchase_planner_routes, system_routes
+from app.api.v1 import (
+    data_routes,
+    intelligent_routes,
+    planning_routes,
+    purchase_planner_routes,
+    system_routes,
+)
 from app.config.settings import get_settings
 from app.security.rate_limit import RateLimitMiddleware
 
@@ -129,3 +135,4 @@ app.include_router(system_routes.router, prefix=api_prefix)
 app.include_router(data_routes.router, prefix=api_prefix)
 app.include_router(planning_routes.router, prefix=api_prefix)
 app.include_router(purchase_planner_routes.router, prefix=api_prefix)
+app.include_router(intelligent_routes.router, prefix=api_prefix)

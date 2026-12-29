@@ -7,6 +7,7 @@ import '../../core/validators/validators.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../planner/integrated_tools_sheets.dart';
+import '../intelligent/intelligent_screens.dart';
 import '../transactions/transactions_screen.dart';
 
 class AccountsHubScreen extends StatefulWidget {
@@ -458,6 +459,19 @@ class _AccountsHubScreenState extends State<AccountsHubScreen>
                 onPressed: () => showDicgcExposureSheet(context),
                 icon: const Icon(Icons.verified_user_outlined, size: 18),
                 label: const Text('DICGC Cover'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(140, 44),
+                ),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PortfolioRiskScreen(),
+                  ),
+                ),
+                icon: const Icon(Icons.pie_chart_outline_rounded, size: 18),
+                label: const Text('Portfolio Risk'),
               ),
             ],
           ),

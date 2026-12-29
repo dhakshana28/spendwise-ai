@@ -12,6 +12,7 @@ import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../../shared/widgets/slider_number_field.dart';
 import '../analytics/analytics_screens.dart';
+import '../intelligent/intelligent_screens.dart';
 import 'financial_education_widgets.dart';
 import 'financial_glossary_screen.dart';
 import 'integrated_tools_sheets.dart';
@@ -218,6 +219,13 @@ class PlannerHubScreen extends StatelessWidget {
           const SizedBox(height: 6),
           const SectionHeader(title: 'Safety, Health & Learning'),
           const SizedBox(height: 6),
+          tile(
+            Icons.calendar_month_rounded,
+            'Predictive Financial Calendar',
+            'Track upcoming salary, EMIs, recurring bills, FD maturities & shortfall dates',
+            AppColors.info,
+            const FinancialCalendarScreen(),
+          ),
           tile(
             Icons.favorite_outline_rounded,
             AppStrings.t(lang, 'understandHealth'),

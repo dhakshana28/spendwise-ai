@@ -300,6 +300,42 @@ async def optimise_purchase(
             "months_of_history": fc.get("months_of_history", 0) if fc else 0,
             "note": "Insufficient expense history for ML forecasting; optimisation uses provided/recorded values.",
         }
+    if payload.use_actual_user_data:
+        from datetime import date as _d
+
+        from app.financial_engine.intelligent_features import (
+            build_financial_calendar,
+            compute_safe_to_spend,
+        )
+        from app.utils.dates import month_key as _mk
+
+        accs = store.list_docs(user.uid, "financial_accounts")
+        liabs = store.list_docs(user.uid, "liabilities")
+        goals = store.list_docs(user.uid, "goals")
+        prof = store.get_doc(user.uid, "financial_profile", "main")
+        sts = compute_safe_to_spend(
+            accounts=accs,
+            transactions=txns,
+            liabilities=liabs,
+            goals=goals,
+            profile=prof,
+        )
+        cal = build_financial_calendar(
+            month_str=_mk(_d.today()),
+            accounts=accs,
+            transactions=txns,
+            liabilities=liabs,
+            assets=store.list_docs(user.uid, "assets"),
+            goals=goals,
+            custom_events=store.list_docs(user.uid, "calendar_events"),
+            reviewed_events=store.list_docs(user.uid, "calendar_reviews"),
+        )
+        result["integrated_context"] = {
+            "safe_to_spend_monthly": sts["remaining_monthly_capacity"],
+            "safe_to_spend_shortfall": sts["projected_shortfall"],
+            "calendar_outflows_current_month": cal["total_outflows"],
+            "calendar_shortfall_dates": cal["shortfall_dates"][:5],
+        }
     if payload.save_simulation:
         sid = new_id("sim")
         # Compact summary only (never store 360-month arrays in a single Firestore doc)
