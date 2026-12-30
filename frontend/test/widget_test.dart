@@ -27,6 +27,7 @@ import 'package:spendwise_ai/features/planner/integrated_tools_sheets.dart';
 import 'package:spendwise_ai/features/planner/planner_hub_screen.dart';
 import 'package:spendwise_ai/features/planner/smart_purchase_planner_screen.dart';
 import 'package:spendwise_ai/features/profile/profile_screens.dart';
+import 'package:spendwise_ai/features/transactions/transactions_screen.dart';
 import 'package:spendwise_ai/providers/app_providers.dart';
 import 'package:spendwise_ai/shared/widgets/common_widgets.dart';
 import 'package:spendwise_ai/shared/widgets/slider_number_field.dart';
@@ -2643,6 +2644,152 @@ void main() {
         expect(find.text('Calculation Mode'), findsOneWidget);
         expect(find.text('Retry'), findsOneWidget);
         expect(find.text('What is FD laddering?'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'UserDataCache.invalidate removes only targeted slots for that user',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        await UserDataCache.put('u_a', 'dashboard', {'v': 1});
+        await UserDataCache.put('u_a', 'transactions_p1', {'v': 2});
+        await UserDataCache.put('u_a', 'profile', {'v': 3});
+        await UserDataCache.put('u_b', 'dashboard', {'v': 9});
+
+        await UserDataCache.invalidate('u_a', ['dashboard', 'transactions_p1']);
+
+        expect(await UserDataCache.get('u_a', 'dashboard'), isNull);
+        expect(await UserDataCache.get('u_a', 'transactions_p1'), isNull);
+        expect(await UserDataCache.get('u_a', 'profile'), {'v': 3});
+        expect(await UserDataCache.get('u_b', 'dashboard'), {'v': 9});
+      },
+    );
+
+    testWidgets(
+      'TransactionsScreen loads cache-first, paginates Load More, and survives 360dp',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        SharedPreferences.setMockInitialValues({});
+        await UserDataCache.put('uid_tx', 'transactions_p1', {
+          'total': 2,
+          'items': [
+            {
+              'id': 't_cached',
+              'description': 'Cached Grocery',
+              'category': 'Food',
+              'amount': 450.0,
+              'direction': 'debit',
+              'transaction_type': 'expense',
+              'transaction_date': '2026-12-01',
+            },
+          ],
+        });
+
+        var pageCalls = 0;
+        final mockHttp = MockClient((req) async {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          if (req.url.path.contains('/accounts')) {
+            return http.Response(
+              jsonEncode([
+                {
+                  'id': 'acc_1',
+                  'nickname': 'Main Bank',
+                  'current_balance': 50000,
+                },
+              ]),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (req.url.path.contains('/transactions')) {
+            pageCalls++;
+            if (req.url.queryParameters['page'] == '2') {
+              return http.Response(
+                jsonEncode({
+                  'total': 2,
+                  'items': [
+                    {
+                      'id': 't_2',
+                      'description': 'December Salary',
+                      'category': 'Salary',
+                      'amount': 75000.0,
+                      'direction': 'credit',
+                      'transaction_type': 'income',
+                      'transaction_date': '2026-12-02',
+                    },
+                  ],
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'total': 2,
+                'items': [
+                  {
+                    'id': 't_1',
+                    'description': 'Fresh Rent',
+                    'category': 'Rent',
+                    'amount': 15000.0,
+                    'direction': 'debit',
+                    'transaction_type': 'expense',
+                    'transaction_date': '2026-12-03',
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            '{}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+        final api = ApiClient(
+          secureStorage: _FakeSecureStorage(),
+          httpClient: mockHttp,
+          baseUrl: 'https://spendwise-ai-backend-o84l.onrender.com/api/v1',
+          tokenProvider: ({bool forceRefresh = false}) async => 'mock-id-token',
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_tx',
+          email: 'tx@example.com',
+        );
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const TransactionsScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Fresh Rent'), findsOneWidget);
+        expect(find.text('Showing 1 of 2 transaction(s)'), findsOneWidget);
+        expect(find.text('Load More Transactions'), findsOneWidget);
+        await tester.tap(find.text('Load More Transactions'));
+        await tester.pumpAndSettle();
+        expect(find.text('December Salary'), findsOneWidget);
+        expect(find.text('Showing 2 of 2 transaction(s)'), findsOneWidget);
+        expect(pageCalls, 2);
         expect(tester.takeException(), isNull);
       },
     );

@@ -21,6 +21,7 @@ from app.schemas.profile import (
 )
 from app.security.auth import AuthenticatedUser, get_current_user, get_firebase_app
 from app.services.ledger_service import (
+    _format_transaction,
     compute_financial_snapshot,
     fetch_user_collections_parallel,
     list_accounts,
@@ -220,11 +221,19 @@ async def get_dashboard(
         }
 
     goals = cols["financial_goals"]
-    recent_txns = sorted(
-        txns,
-        key=lambda x: (x.get("transaction_date", ""), x.get("created_at", "")),
-        reverse=True,
-    )[:8]
+    account_names = {
+        str(a.get("id")): str(a.get("nickname") or a.get("bank_name") or "Account")
+        for a in cols["financial_accounts"]
+        if a.get("id")
+    }
+    recent_txns = [
+        _format_transaction(t, account_names)
+        for t in sorted(
+            txns,
+            key=lambda x: (str(x.get("transaction_date") or ""), str(x.get("created_at") or "")),
+            reverse=True,
+        )[:8]
+    ]
 
     insights: list[str] = []
     if not snapshot["has_accounts"]:
@@ -500,9 +509,9 @@ async def generate_styled_statement_pdf(
     # Stable chronological sort (date, created_at, id) across ALL records (zero cap!).
     raw_txns.sort(
         key=lambda t: (
-            str(t.get("transaction_date", "")),
-            str(t.get("created_at", "")),
-            str(t.get("id", "")),
+            str(t.get("transaction_date") or ""),
+            str(t.get("created_at") or ""),
+            str(t.get("id") or ""),
         )
     )
     if not raw_txns:

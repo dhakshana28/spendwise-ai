@@ -68,6 +68,20 @@ class UserDataCache {
     } catch (_) {}
   }
 
+  /// Removes specific cached slots for [uid] after targeted mutations (e.g. transaction import/edit).
+  static Future<void> invalidate(String? uid, List<String> slots) async {
+    if (uid == null || uid.isEmpty || slots.isEmpty) return;
+    for (final slot in slots) {
+      _mem.remove(_key(uid, slot));
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final slot in slots) {
+        await prefs.remove(_key(uid, slot));
+      }
+    } catch (_) {}
+  }
+
   /// Removes all cached slots and planner drafts for a single user (safe on logout).
   static Future<void> clearForUser(String? uid) async {
     if (uid != null && uid.isNotEmpty) {

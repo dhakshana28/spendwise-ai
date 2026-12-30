@@ -38,6 +38,10 @@ RULE_PATTERNS: list[tuple[str, str, list[str]]] = [
     ("Subscriptions", "expense", [r"\bnetflix\b", r"\bspotify\b", r"\bamazon prime\b", r"\bhotstar\b", r"\byoutube premium\b", r"\bapple icloud\b", r"\bgoogle one\b", r"\bsubscription\b", r"\bmembership\b"]),
 ]
 
+_COMPILED_RULES: list[tuple[str, str, list[re.Pattern[str]]]] = [
+    (cat, kind, [re.compile(pat) for pat in pats]) for cat, kind, pats in RULE_PATTERNS
+]
+
 ESSENTIAL_CATEGORIES = {
     "Food",
     "Transport",
@@ -91,25 +95,13 @@ class TransactionCategorizer:
     def is_loaded(self) -> bool:
         return self.pipeline is not None
 
-    def predict(self, description: str, txn_type: str = "expense") -> dict[str, Any]:
-        """Return category prediction, confidence score, and prediction source."""
-        if not description or not description.strip():
-            default = "Other income" if txn_type == "income" else "Other expenses"
-            return {"category": default, "confidence": 0.0, "source": "default", "needs_review": True, "is_essential": False}
-
-        lower = description.lower()
-        # 1. Try ML model if loaded
-        ml_pred: str | None = None
-        ml_conf = 0.0
-        if self.pipeline is not None:
-            cleaned = preprocess_text(description)
-            probs = self.pipeline.predict_proba([cleaned])[0]
-            classes = list(self.pipeline.classes_)
-            best_idx = int(probs.argmax())
-            ml_pred = str(classes[best_idx])
-            ml_conf = float(probs[best_idx])
-
-        # 2. High-confidence ML prediction (>= 0.55 -> confident)
+    def _build_prediction(
+        self,
+        description: str,
+        txn_type: str,
+        ml_pred: str | None,
+        ml_conf: float,
+    ) -> dict[str, Any]:
         if ml_pred and ml_conf >= 0.55:
             return {
                 "category": ml_pred,
@@ -119,12 +111,12 @@ class TransactionCategorizer:
                 "is_essential": ml_pred in ESSENTIAL_CATEGORIES,
             }
 
-        # 3. Rule-based fallback for clear merchant patterns when ML confidence < 0.55
+        lower = description.lower()
         expected_kind = "income" if txn_type in {"income", "refund"} else "expense"
-        for category, kind, patterns in RULE_PATTERNS:
+        for category, kind, patterns in _COMPILED_RULES:
             if kind != expected_kind:
                 continue
-            if any(re.search(pat, lower) for pat in patterns):
+            if any(pat.search(lower) for pat in patterns):
                 return {
                     "category": category,
                     "confidence": 0.85,
@@ -133,7 +125,6 @@ class TransactionCategorizer:
                     "is_essential": category in ESSENTIAL_CATEGORIES,
                 }
 
-        # 4. Medium-confidence ML suggestion (0.35 - 0.55) flagged for manual review
         if ml_pred and ml_conf >= 0.35:
             return {
                 "category": ml_pred,
@@ -152,46 +143,141 @@ class TransactionCategorizer:
             "is_essential": False,
         }
 
+    def predict(self, description: str, txn_type: str = "expense") -> dict[str, Any]:
+        """Return category prediction, confidence score, and prediction source."""
+        if not description or not description.strip():
+            default = "Other income" if txn_type == "income" else "Other expenses"
+            return {"category": default, "confidence": 0.0, "source": "default", "needs_review": True, "is_essential": False}
+
+        ml_pred: str | None = None
+        ml_conf = 0.0
+        if self.pipeline is not None:
+            cleaned = preprocess_text(description)
+            probs = self.pipeline.predict_proba([cleaned])[0]
+            classes = list(self.pipeline.classes_)
+            best_idx = int(probs.argmax())
+            ml_pred = str(classes[best_idx])
+            ml_conf = float(probs[best_idx])
+
+        return self._build_prediction(description, txn_type, ml_pred, ml_conf)
+
+    def predict_batch(self, items: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        """Vectorized batch prediction calling TF-IDF + LogisticRegression ONCE for all rows."""
+        if not items:
+            return []
+
+        results: list[dict[str, Any] | None] = [None] * len(items)
+        non_empty_indices: list[int] = []
+        cleaned_texts: list[str] = []
+
+        for idx, (desc, txn_type) in enumerate(items):
+            if not desc or not desc.strip():
+                default = "Other income" if txn_type == "income" else "Other expenses"
+                results[idx] = {
+                    "category": default,
+                    "confidence": 0.0,
+                    "source": "default",
+                    "needs_review": True,
+                    "is_essential": False,
+                }
+            else:
+                non_empty_indices.append(idx)
+                cleaned_texts.append(preprocess_text(desc))
+
+        if non_empty_indices:
+            ml_preds: list[str | None] = [None] * len(non_empty_indices)
+            ml_confs: list[float] = [0.0] * len(non_empty_indices)
+            if self.pipeline is not None:
+                prob_matrix = self.pipeline.predict_proba(cleaned_texts)
+                classes = [str(c) for c in self.pipeline.classes_]
+                best_indices = prob_matrix.argmax(axis=1)
+                for k, b_idx in enumerate(best_indices):
+                    idx_i = int(b_idx)
+                    ml_preds[k] = classes[idx_i]
+                    ml_confs[k] = float(prob_matrix[k, idx_i])
+
+            for k, orig_idx in enumerate(non_empty_indices):
+                desc, txn_type = items[orig_idx]
+                results[orig_idx] = self._build_prediction(desc, txn_type, ml_preds[k], ml_confs[k])
+
+        return [r for r in results if r is not None]
+
+
+def _safe_paise(doc: dict[str, Any]) -> int:
+    raw = doc.get("amount_paise")
+    if raw is not None:
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            pass
+    try:
+        return round(float(doc.get("amount", 0)) * 100)
+    except (TypeError, ValueError):
+        return 0
+
 
 def detect_possible_internal_transfers(
     candidates: list[dict[str, Any]],
     existing_transactions: list[dict[str, Any]] | None = None,
     max_days_apart: int = 2,
 ) -> list[dict[str, Any]]:
-    """Detect probable internal transfers across accounts using amount, direction, UTR & date."""
+    """Detect probable internal transfers across accounts using amount-indexed matching.
+
+    Pre-parses dates once and buckets pool transactions by exact integer paise so
+    large statements (235–1,000+ rows) run in linear-ish time instead of O(N*M) strptime calls.
+    """
+    from collections import defaultdict
+
     matches: list[dict[str, Any]] = []
-    pool = list(candidates) + list(existing_transactions or [])
+    # Bucket pool entries by amount_paise -> list of (entry, parsed_date, direction, account_id, norm_ref)
+    buckets: dict[int, list[tuple[dict[str, Any], Any, str, str, str]]] = defaultdict(list)
 
-    for i, cand in enumerate(candidates):
-        cand_amt = int(cand.get("amount_paise", round(float(cand.get("amount", 0)) * 100)))
-        cand_dir = cand.get("direction", "debit")
-        cand_acc = cand.get("account_id", "")
-        cand_ref = (cand.get("reference") or "").strip().lower()
-        cand_desc = (cand.get("description") or "").lower()
+    def _index_entry(entry: dict[str, Any]) -> tuple[Any, int, str, str, str] | None:
+        raw_dt = entry.get("transaction_date")
+        if not raw_dt:
+            return None
         try:
-            cand_date = parse_date_flexible(cand["transaction_date"])
+            pdate = parse_date_flexible(raw_dt)
         except Exception:
-            continue
+            return None
+        amt = _safe_paise(entry)
+        if amt <= 0:
+            return None
+        direction = str(entry.get("direction", "debit"))
+        acc = str(entry.get("account_id", ""))
+        norm_ref = str(entry.get("reference") or "").strip().lower()
+        return pdate, amt, direction, acc, norm_ref
 
-        # Narration heuristic
+    for other in existing_transactions or []:
+        parsed = _index_entry(other)
+        if parsed is None:
+            continue
+        pdate, amt, direction, acc, norm_ref = parsed
+        buckets[amt].append((other, pdate, direction, acc, norm_ref))
+
+    indexed_cands: list[tuple[int, dict[str, Any], Any, int, str, str, str]] = []
+    for i, cand in enumerate(candidates):
+        parsed = _index_entry(cand)
+        if parsed is None:
+            continue
+        pdate, amt, direction, acc, norm_ref = parsed
+        buckets[amt].append((cand, pdate, direction, acc, norm_ref))
+        indexed_cands.append((i, cand, pdate, amt, direction, acc, norm_ref))
+
+    for i, cand, cand_date, cand_amt, cand_dir, cand_acc, cand_ref in indexed_cands:
+        cand_desc = str(cand.get("description") or "").lower()
         self_transfer_hint = any(
-            kw in cand_desc for kw in ("self transfer", "atm withdrawal", "cash withdrawal", "own account", "fund transfer")
+            kw in cand_desc
+            for kw in ("self transfer", "atm withdrawal", "cash withdrawal", "own account", "fund transfer")
         )
 
         best_match: dict[str, Any] | None = None
-        for j, other in enumerate(pool):
-            if i == j and other is cand:
+        for other, other_date, other_dir, other_acc, other_ref in buckets.get(cand_amt, ()):
+            if other is cand:
                 continue
-            if other.get("account_id", "") == cand_acc and cand_acc:
+            if other_acc == cand_acc and cand_acc:
                 continue
-            if other.get("direction", "") == cand_dir:
-                continue
-            other_amt = int(other.get("amount_paise", round(float(other.get("amount", 0)) * 100)))
-            if other_amt != cand_amt:
-                continue
-            try:
-                other_date = parse_date_flexible(other["transaction_date"])
-            except Exception:
+            if other_dir == cand_dir:
                 continue
             days_diff = abs((cand_date - other_date).days)
             if days_diff > max_days_apart:
@@ -199,7 +285,6 @@ def detect_possible_internal_transfers(
 
             score = 0.65
             reasons = [f"Matching amount and opposite direction within {days_diff} day(s)"]
-            other_ref = (other.get("reference") or "").strip().lower()
             if cand_ref and other_ref and cand_ref == other_ref:
                 score += 0.30
                 reasons.append("Exact matching reference/UTR number")
@@ -213,7 +298,7 @@ def detect_possible_internal_transfers(
             candidate_match = {
                 "candidate_index": i,
                 "matched_transaction_id": other.get("id"),
-                "matched_account_id": other.get("account_id"),
+                "matched_account_id": other_acc or None,
                 "amount": round(cand_amt / 100.0, 2),
                 "confidence": round(min(0.99, score), 2),
                 "requires_confirmation": score < 0.92,

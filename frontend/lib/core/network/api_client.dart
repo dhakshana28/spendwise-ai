@@ -549,7 +549,7 @@ class ApiClient {
         );
         final streamed = await _client
             .send(req)
-            .timeout(const Duration(seconds: 90));
+            .timeout(const Duration(seconds: 120));
         final res = await http.Response.fromStream(streamed);
         if (res.statusCode == 401 && attempt == 0 && _tokenProvider != null) {
           continue;

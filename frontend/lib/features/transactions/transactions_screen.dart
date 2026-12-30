@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -11,6 +12,7 @@ import '../../core/network/api_client.dart';
 import '../../core/services/on_device_ocr_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/user_data_cache.dart';
 import '../../core/validators/validators.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
@@ -29,43 +31,110 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String? _typeFilter;
   int _page = 1;
   int _total = 0;
+  int _reqSeq = 0;
+  Timer? _searchDebounce;
   bool _loading = true;
+  bool _refreshing = false;
   bool _loadingMore = false;
   bool _exportingPdf = false;
   String? _error;
 
   static const int _pageSize = 50;
+  static const List<String> _ledgerCacheSlots = [
+    'dashboard',
+    'transactions_p1',
+    'accounts_overview',
+    'accounts_list',
+    'analytics',
+  ];
+
+  bool get _isDefaultView => _search.trim().isEmpty && _typeFilter == null;
 
   @override
   void initState() {
     super.initState();
-    _load(reset: true);
+    _hydrateAndLoad();
   }
 
-  Future<void> _load({bool reset = true}) async {
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _hydrateAndLoad() async {
+    final uid = context.read<AuthController>().userId;
+    if (uid != null && uid.isNotEmpty) {
+      final cachedTx = await UserDataCache.get(uid, 'transactions_p1');
+      final cachedAcc = await UserDataCache.get(uid, 'accounts_list');
+      if (mounted && cachedTx != null) {
+        final pageItems = List<Map<String, dynamic>>.from(
+          ((cachedTx['items'] as List?) ?? []).map(
+            (e) => Map<String, dynamic>.from(e as Map),
+          ),
+        );
+        final accList = cachedAcc != null
+            ? List<Map<String, dynamic>>.from(
+                ((cachedAcc['items'] as List?) ?? []).map(
+                  (e) => Map<String, dynamic>.from(e as Map),
+                ),
+              )
+            : <Map<String, dynamic>>[];
+        setState(() {
+          _items = pageItems;
+          _total = (cachedTx['total'] as num?)?.toInt() ?? pageItems.length;
+          if (accList.isNotEmpty) _accounts = accList;
+          _loading = false;
+          _refreshing = true;
+        });
+      }
+    }
+    await _load(reset: true, fetchAccounts: true);
+  }
+
+  void _onSearchChanged(String v) {
+    _search = v;
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _load(reset: true, fetchAccounts: _accounts.isEmpty);
+    });
+  }
+
+  Future<void> _load({bool reset = true, bool fetchAccounts = false}) async {
     final targetPage = reset ? 1 : _page + 1;
+    final seq = ++_reqSeq;
+    final auth = context.read<AuthController>();
+    final uid = auth.userId;
+    final isDefault = _isDefaultView;
+
     setState(() {
       if (reset) {
-        _loading = true;
+        if (_items.isEmpty) {
+          _loading = true;
+        } else {
+          _refreshing = true;
+        }
         _error = null;
       } else {
         _loadingMore = true;
       }
     });
     try {
-      final api = context.read<AuthController>().api;
+      final api = auth.api;
       final txFuture = api.get(
         '/transactions',
         query: {
-          'search': _search,
+          'search': _search.trim(),
           'transaction_type': _typeFilter,
           'page': targetPage,
           'page_size': _pageSize,
         },
       );
-      final res = reset
+      final shouldFetchAcc = reset && (fetchAccounts || _accounts.isEmpty);
+      final res = shouldFetchAcc
           ? await Future.wait([txFuture, api.get('/accounts')])
           : [await txFuture];
+      if (!mounted || seq != _reqSeq) return;
       final txMap = res[0] as Map;
       final pageItems = List<Map<String, dynamic>>.from(
         ((txMap['items'] as List?) ?? []).map(
@@ -73,16 +142,33 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         ),
       );
       final total = (txMap['total'] as num?)?.toInt() ?? pageItems.length;
-      if (mounted) {
+      List<Map<String, dynamic>>? fetchedAccounts;
+      if (shouldFetchAcc) {
+        fetchedAccounts = List<Map<String, dynamic>>.from(
+          (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+        );
+      }
+
+      if (reset && isDefault && uid != null && uid.isNotEmpty) {
+        await UserDataCache.put(uid, 'transactions_p1', {
+          'items': pageItems,
+          'total': total,
+        });
+        if (fetchedAccounts != null) {
+          await UserDataCache.put(uid, 'accounts_list', {
+            'items': fetchedAccounts,
+          });
+        }
+      }
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _page = targetPage;
           _total = total;
           if (reset) {
             _items = pageItems;
-            _accounts = List<Map<String, dynamic>>.from(
-              (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)),
-            );
+            if (fetchedAccounts != null) _accounts = fetchedAccounts;
             _loading = false;
+            _refreshing = false;
           } else {
             final seen = _items.map((e) => e['id']).toSet();
             for (final it in pageItems) {
@@ -93,10 +179,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _error = e.toString();
           _loading = false;
+          _refreshing = false;
           _loadingMore = false;
         });
       }
@@ -146,8 +233,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           _AddEditTransactionSheet(accounts: _accounts, existing: existing),
     );
     if (changed == true && mounted) {
-      context.read<AuthController>().triggerRefresh();
-      _load();
+      final auth = context.read<AuthController>();
+      await UserDataCache.invalidate(auth.userId, _ledgerCacheSlots);
+      auth.triggerRefresh();
+      _load(reset: true, fetchAccounts: true);
     }
   }
 
@@ -172,13 +261,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             tooltip: 'Import Statement',
             icon: const Icon(Icons.upload_file_outlined),
             onPressed: () async {
+              final auth = context.read<AuthController>();
               final changed = await Navigator.push<bool>(
                 context,
                 MaterialPageRoute(
                   builder: (_) => const StatementUploadScreen(),
                 ),
               );
-              if (changed == true) _load(reset: true);
+              if (changed == true && mounted) {
+                await UserDataCache.invalidate(auth.userId, _ledgerCacheSlots);
+                auth.triggerRefresh();
+                _load(reset: true, fetchAccounts: true);
+              }
             },
           ),
         ],
@@ -192,10 +286,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 hintText: 'Search description, category or UTR...',
                 prefixIcon: Icon(Icons.search),
               ),
-              onChanged: (v) {
-                _search = v;
-                _load();
-              },
+              onChanged: _onSearchChanged,
             ),
           ),
           SingleChildScrollView(
@@ -225,11 +316,50 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ],
             ),
           ),
+          if (_refreshing) const LinearProgressIndicator(minHeight: 2),
+          if (_error != null && _items.isNotEmpty)
+            Material(
+              color: AppColors.expense.withValues(alpha: 0.1),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.wifi_off,
+                      size: 16,
+                      color: AppColors.expense,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.expense,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _load(reset: true, fetchAccounts: true),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Expanded(
             child: _loading
                 ? const LoadingSkeletonList()
-                : _error != null
-                ? ErrorBannerView(message: _error!, onRetry: _load)
+                : _error != null && _items.isEmpty
+                ? ErrorBannerView(
+                    message: _error!,
+                    onRetry: () => _load(reset: true, fetchAccounts: true),
+                  )
                 : _items.isEmpty
                 ? EmptyStateView(
                     icon: Icons.receipt_long_outlined,
@@ -240,7 +370,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     onAction: _addEdit,
                   )
                 : RefreshIndicator(
-                    onRefresh: () => _load(reset: true),
+                    onRefresh: () => _load(reset: true, fetchAccounts: true),
                     child: ListView.builder(
                       padding: const EdgeInsets.all(16),
                       itemCount: _items.length + 1,
@@ -300,9 +430,13 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                           onDismissed: (_) async {
                             final auth = context.read<AuthController>();
                             await auth.api.delete('/transactions/${t['id']}');
+                            await UserDataCache.invalidate(
+                              auth.userId,
+                              _ledgerCacheSlots,
+                            );
                             if (mounted) {
                               auth.triggerRefresh();
-                              _load();
+                              _load(reset: true, fetchAccounts: true);
                             }
                           },
                           child: TransactionTile(
@@ -617,9 +751,16 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
   Map<String, dynamic>? _parsed;
   Map<String, dynamic>? _modelInfo;
   String _progressStage = '';
+  double? _progressValue;
   String _importIdempotencyKey = '';
+  int _nextChunkIndex = 0;
+  int _committedImported = 0;
+  int _committedSkipped = 0;
+  List<Map<String, dynamic>>? _pendingConfirmRows;
   bool _busy = false;
   String? _error;
+
+  static const int _confirmChunkSize = 400;
 
   @override
   void initState() {
@@ -659,6 +800,7 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
   }
 
   Future<void> _pickAndParse() async {
+    if (_busy) return;
     if (_accountId == null) {
       setState(() => _error = 'Create and select a bank account first.');
       return;
@@ -673,6 +815,12 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
       _busy = true;
       _error = null;
       _parsed = null;
+      _pendingConfirmRows = null;
+      _nextChunkIndex = 0;
+      _committedImported = 0;
+      _committedSkipped = 0;
+      _progressStage = 'Reading statement';
+      _progressValue = 0.15;
     });
     try {
       final f = picked.files.single;
@@ -682,6 +830,12 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
 
       if ((ext == 'jpg' || ext == 'jpeg' || ext == 'png') &&
           OnDeviceOcrService.instance.isSupported) {
+        if (mounted) {
+          setState(() {
+            _progressStage = 'Extracting transactions';
+            _progressValue = 0.35;
+          });
+        }
         final ocr = await OnDeviceOcrService.instance.extractFromImage(
           filePath,
         );
@@ -692,8 +846,15 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                 : 'No text detected in image.',
           );
         }
+        if (mounted) {
+          setState(() {
+            _progressStage = 'Categorising transactions';
+            _progressValue = 0.65;
+          });
+        }
         final res = await auth.api.post(
           '/statements/parse-text',
+          timeout: const Duration(seconds: 120),
           data: {
             'account_id': _accountId!,
             'filename': f.name,
@@ -711,6 +872,12 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
           ];
         }
       } else {
+        if (mounted) {
+          setState(() {
+            _progressStage = 'Extracting transactions';
+            _progressValue = 0.4;
+          });
+        }
         final res = await auth.api.uploadStatement(
           accountId: _accountId!,
           filePath: filePath,
@@ -720,18 +887,38 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
         );
         result = Map<String, dynamic>.from(res as Map);
 
+        if (mounted) {
+          setState(() {
+            _progressStage = 'Checking duplicates';
+            _progressValue = 0.8;
+          });
+        }
+
         final isScannedPdf =
             ext == 'pdf' &&
             result['is_scanned'] == true &&
             (result['extracted_count'] as num? ?? 0) == 0 &&
             _passCtrl.text.trim().isEmpty;
         if (isScannedPdf && OnDeviceOcrService.instance.isSupported) {
+          if (mounted) {
+            setState(() {
+              _progressStage = 'Extracting transactions';
+              _progressValue = 0.5;
+            });
+          }
           final ocr = await OnDeviceOcrService.instance.extractFromPdf(
             filePath,
           );
           if (ocr.text.trim().isNotEmpty) {
+            if (mounted) {
+              setState(() {
+                _progressStage = 'Categorising transactions';
+                _progressValue = 0.72;
+              });
+            }
             final ocrRes = await auth.api.post(
               '/statements/parse-text',
+              timeout: const Duration(seconds: 120),
               data: {
                 'account_id': _accountId!,
                 'filename': f.name,
@@ -757,6 +944,7 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
           _parsed = result;
           _importIdempotencyKey = const Uuid().v4();
           _progressStage = '';
+          _progressValue = null;
           _busy = false;
         });
       }
@@ -764,6 +952,8 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
       if (mounted) {
         setState(() {
           _error = e.toString();
+          _progressStage = '';
+          _progressValue = null;
           _busy = false;
         });
       }
@@ -771,57 +961,117 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
   }
 
   Future<void> _confirmImport() async {
+    if (_busy) return;
     final parsed = _parsed;
     if (parsed == null) return;
-    final txns = List<Map<String, dynamic>>.from(
-      (parsed['transactions'] as List? ?? []).map(
-        (e) => Map<String, dynamic>.from(e as Map),
-      ),
-    ).where((t) => t['selected_for_import'] != false).toList();
-    if (txns.isEmpty) return;
-    setState(() => _busy = true);
+    final rowsToSend =
+        _pendingConfirmRows ??
+        List<Map<String, dynamic>>.from(
+              (parsed['transactions'] as List? ?? []).map(
+                (e) => Map<String, dynamic>.from(e as Map),
+              ),
+            )
+            .where((t) => t['selected_for_import'] != false)
+            .map(
+              (t) => <String, dynamic>{
+                'transaction_date': t['transaction_date'],
+                'description': t['description'],
+                'amount': t['amount'],
+                'transaction_type': t['transaction_type'],
+                'category': t['suggested_category'],
+                'reference': t['reference'],
+                'is_essential': t['is_essential'] ?? true,
+              },
+            )
+            .toList();
+    if (rowsToSend.isEmpty) return;
+
+    final auth = context.read<AuthController>();
+    final totalRows = rowsToSend.length;
+    final totalChunks =
+        (totalRows + _confirmChunkSize - 1) ~/ _confirmChunkSize;
+    final baseKey = _importIdempotencyKey.isNotEmpty
+        ? _importIdempotencyKey
+        : const Uuid().v4();
+
+    setState(() {
+      _busy = true;
+      _error = null;
+      _pendingConfirmRows = rowsToSend;
+      _importIdempotencyKey = baseKey;
+      _progressStage = totalChunks > 1
+          ? 'Saving transactions (${_nextChunkIndex * _confirmChunkSize}/$totalRows)'
+          : 'Saving transactions';
+      _progressValue = totalChunks > 1 ? _nextChunkIndex / totalChunks : 0.6;
+    });
+
     try {
-      final res =
-          await context.read<AuthController>().api.post(
-                '/statements/confirm',
-                data: {
-                  'import_id': parsed['id'],
-                  'idempotency_key': _importIdempotencyKey.isNotEmpty
-                      ? _importIdempotencyKey
-                      : null,
-                  'account_id': _accountId,
-                  'skip_duplicates': true,
-                  'rows': txns
-                      .map(
-                        (t) => {
-                          'transaction_date': t['transaction_date'],
-                          'description': t['description'],
-                          'amount': t['amount'],
-                          'transaction_type': t['transaction_type'],
-                          'category': t['suggested_category'],
-                          'reference': t['reference'],
-                          'is_essential': t['is_essential'] ?? true,
-                        },
-                      )
-                      .toList(),
-                },
-              )
-              as Map<String, dynamic>;
+      for (var c = _nextChunkIndex; c < totalChunks; c++) {
+        final start = c * _confirmChunkSize;
+        final end = (start + _confirmChunkSize < totalRows)
+            ? start + _confirmChunkSize
+            : totalRows;
+        final chunk = rowsToSend.sublist(start, end);
+        final isLast = c == totalChunks - 1;
+        if (mounted) {
+          setState(() {
+            _progressStage = 'Saving transactions ($end/$totalRows)';
+            _progressValue = (c + 0.35) / totalChunks;
+          });
+        }
+        final res =
+            await auth.api.post(
+                  '/statements/confirm',
+                  timeout: const Duration(seconds: 90),
+                  data: {
+                    'import_id': isLast ? parsed['id'] : null,
+                    'idempotency_key': '${baseKey}_c$c',
+                    'account_id': _accountId,
+                    'skip_duplicates': true,
+                    'rows': chunk,
+                  },
+                )
+                as Map<String, dynamic>;
+        _committedImported += (res['imported_count'] as num?)?.toInt() ?? 0;
+        _committedSkipped += (res['skipped_duplicates'] as num?)?.toInt() ?? 0;
+        _nextChunkIndex = c + 1;
+      }
+
+      await UserDataCache.invalidate(auth.userId, const [
+        'dashboard',
+        'transactions_p1',
+        'accounts_overview',
+        'accounts_list',
+        'analytics',
+      ]);
       if (mounted) {
-        context.read<AuthController>().triggerRefresh();
+        setState(() {
+          _progressStage = 'Import completed';
+          _progressValue = 1.0;
+          _pendingConfirmRows = null;
+          _nextChunkIndex = 0;
+          _busy = false;
+        });
+        auth.triggerRefresh();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Imported ${res['imported_count']} transaction(s). Skipped ${res['skipped_duplicates']} duplicate(s).',
+              'Import completed: $_committedImported saved, $_committedSkipped duplicate(s) skipped.',
             ),
           ),
         );
         Navigator.pop(context, true);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _error =
+              'Save paused at batch ${_nextChunkIndex + 1}/$totalChunks: $e. Tap Retry Save to safely resume without duplicates.';
+          _progressStage = '';
+          _progressValue = null;
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -898,9 +1148,71 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                   : 'Select Statement File (PDF / CSV / Image)',
             ),
           ),
+          if (_busy || _progressStage.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (_busy)
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          const Icon(
+                            Icons.check_circle,
+                            size: 18,
+                            color: AppColors.income,
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _progressStage.isNotEmpty
+                                ? _progressStage
+                                : 'Processing...',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(value: _progressValue),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(_error!, style: const TextStyle(color: AppColors.expense)),
+            Card(
+              color: AppColors.expense.withValues(alpha: 0.08),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _error!,
+                      style: const TextStyle(color: AppColors.expense),
+                    ),
+                    if (_pendingConfirmRows != null && !_busy) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _confirmImport,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry Save'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
           if (_parsed != null) ...[
             const SizedBox(height: 16),
@@ -1061,6 +1373,21 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                                 ),
                               ),
                         ],
+                        if (_parsed!['timings_ms'] is Map) ...[
+                          const SizedBox(height: 4),
+                          Builder(
+                            builder: (_) {
+                              final tm = _parsed!['timings_ms'] as Map;
+                              return Text(
+                                'Extract ${tm['pdf_extract_ms'] ?? '-'}ms • ML ${tm['ml_categorize_ms'] ?? '-'}ms • Dedup ${tm['dedup_ms'] ?? '-'}ms',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.mutedLight,
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                         if (_progressStage.isNotEmpty) ...[
                           const SizedBox(height: 4),
                           Text(_progressStage),
@@ -1098,7 +1425,7 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                     ),
                     subtitle: Text(
                       '${t['transaction_date']} • ${t['suggested_category']}'
-                      '${t['confidence'] != null ? " (${((t['confidence'] as num) * 100).round()}%)" : ""}'
+                      '${t['category_confidence'] != null ? " (${((t['category_confidence'] as num) * 100).round()}%)" : ""}'
                       '${t['needs_manual_review'] == true ? ' • REVIEW' : ''}'
                       '${t['is_duplicate'] == true ? ' • DUPLICATE' : ''}',
                       style: TextStyle(
@@ -1125,7 +1452,11 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
               const SizedBox(height: 12),
               FilledButton(
                 onPressed: _busy ? null : _confirmImport,
-                child: const Text('Confirm & Import Selected Transactions'),
+                child: Text(
+                  _pendingConfirmRows != null
+                      ? 'Retry Save (${_pendingConfirmRows!.length} Transactions)'
+                      : 'Confirm & Import Selected Transactions',
+                ),
               ),
             ],
           ],

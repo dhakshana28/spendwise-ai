@@ -15,11 +15,35 @@ import sqlite3
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app.config.settings import Settings
 from app.utils.dates import utc_now_iso
+
+
+def _normalize_value(value: Any) -> Any:
+    """Convert Firestore DatetimeWithNanoseconds / datetime objects to ISO strings safely."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _normalize_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_value(v) for v in value]
+    return value
+
+
+def _normalize_doc(doc: dict[str, Any] | None, fallback_id: str | None = None, user_id: str | None = None) -> dict[str, Any] | None:
+    if doc is None:
+        return None
+    out = _normalize_value(doc)
+    if isinstance(out, dict):
+        if fallback_id and not out.get("id"):
+            out["id"] = fallback_id
+        if user_id and not out.get("user_id"):
+            out["user_id"] = user_id
+    return out
 
 
 class StoreConflictError(Exception):
@@ -59,6 +83,21 @@ class BaseStore(ABC):
 
     @abstractmethod
     def run_atomic(self, fn: Callable[[TransactionContext], Any]) -> Any: ...
+
+    def batch_set_docs(
+        self,
+        user_id: str,
+        writes: list[tuple[str, str, dict[str, Any]]],
+        merge: bool = False,
+    ) -> int:
+        """Write multiple (collection, doc_id, data) tuples efficiently in chunks.
+
+        Subclasses override this with single SQLite transactions or Firestore WriteBatch
+        (chunked safely below Firestore's 500-op hard limit).
+        """
+        for collection, doc_id, data in writes:
+            self.set_doc(user_id, collection, doc_id, data, merge=merge)
+        return len(writes)
 
 
 class TransactionContext(ABC):
@@ -262,6 +301,60 @@ class LocalSQLiteStore(BaseStore):
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def batch_set_docs(
+        self,
+        user_id: str,
+        writes: list[tuple[str, str, dict[str, Any]]],
+        merge: bool = False,
+    ) -> int:
+        if not writes:
+            return 0
+        with self._lock:
+            now = utc_now_iso()
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows_to_write: list[tuple[str, str, str, str, str, str]] = []
+                for collection, doc_id, data in writes:
+                    if merge:
+                        cur = self._conn.execute(
+                            "SELECT data_json FROM documents WHERE user_id=? AND collection=? AND doc_id=?",
+                            (user_id, collection, doc_id),
+                        ).fetchone()
+                        existing = json.loads(cur[0]) if cur else {}
+                        record = {**existing, **data}
+                        record.setdefault("created_at", now)
+                    else:
+                        record = dict(data)
+                        record.setdefault("created_at", now)
+                    record["id"] = doc_id
+                    record["user_id"] = user_id
+                    record["updated_at"] = now
+                    rows_to_write.append(
+                        (
+                            user_id,
+                            collection,
+                            doc_id,
+                            json.dumps(record, default=str),
+                            str(record["created_at"]),
+                            str(record["updated_at"]),
+                        )
+                    )
+                self._conn.executemany(
+                    """
+                    INSERT INTO documents (user_id, collection, doc_id, data_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id, collection, doc_id) DO UPDATE SET
+                        data_json = excluded.data_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    rows_to_write,
+                )
+                self._conn.execute("COMMIT")
+                return len(rows_to_write)
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
@@ -277,7 +370,7 @@ class _FirestoreTxnContext(TransactionContext):
 
     def get_doc(self, user_id: str, collection: str, doc_id: str) -> dict[str, Any] | None:
         snap = self._ref(user_id, collection, doc_id).get(transaction=self._txn)
-        return snap.to_dict() if snap.exists else None
+        return _normalize_doc(snap.to_dict(), fallback_id=snap.id, user_id=user_id) if snap.exists else None
 
     def set_doc(self, user_id: str, collection: str, doc_id: str, data: dict[str, Any]) -> None:
         now = utc_now_iso()
@@ -293,11 +386,17 @@ class _FirestoreTxnContext(TransactionContext):
 
     def list_docs(self, user_id: str, collection: str) -> list[dict[str, Any]]:
         query = self._db.collection("users").document(user_id).collection(collection)
-        return [doc.to_dict() for doc in query.stream(transaction=self._txn) if doc.exists]
+        return [
+            _normalize_doc(doc.to_dict(), fallback_id=doc.id, user_id=user_id)  # type: ignore[misc]
+            for doc in query.stream(transaction=self._txn)
+            if doc.exists
+        ]
 
 
 class FirestoreStore(BaseStore):  # pragma: no cover - requires live Firestore credentials
     """Production Cloud Firestore store under users/{userId}/{collection}/{docId}."""
+
+    _MAX_BATCH_SIZE = 450
 
     def __init__(self, db: Any) -> None:
         self._db = db
@@ -307,7 +406,7 @@ class FirestoreStore(BaseStore):  # pragma: no cover - requires live Firestore c
 
     def get_doc(self, user_id: str, collection: str, doc_id: str) -> dict[str, Any] | None:
         snap = self._ref(user_id, collection, doc_id).get()
-        return snap.to_dict() if snap.exists else None
+        return _normalize_doc(snap.to_dict(), fallback_id=snap.id, user_id=user_id) if snap.exists else None
 
     def set_doc(
         self,
@@ -335,7 +434,36 @@ class FirestoreStore(BaseStore):  # pragma: no cover - requires live Firestore c
 
     def list_docs(self, user_id: str, collection: str) -> list[dict[str, Any]]:
         col = self._db.collection("users").document(user_id).collection(collection)
-        return [doc.to_dict() for doc in col.stream() if doc.exists]
+        return [
+            _normalize_doc(doc.to_dict(), fallback_id=doc.id, user_id=user_id)  # type: ignore[misc]
+            for doc in col.stream()
+            if doc.exists
+        ]
+
+    def batch_set_docs(
+        self,
+        user_id: str,
+        writes: list[tuple[str, str, dict[str, Any]]],
+        merge: bool = False,
+    ) -> int:
+        if not writes:
+            return 0
+        now = utc_now_iso()
+        total = 0
+        for start in range(0, len(writes), self._MAX_BATCH_SIZE):
+            chunk = writes[start : start + self._MAX_BATCH_SIZE]
+            batch = self._db.batch()
+            for collection, doc_id, data in chunk:
+                record = dict(data)
+                record["id"] = doc_id
+                record["user_id"] = user_id
+                if not merge:
+                    record.setdefault("created_at", now)
+                record["updated_at"] = now
+                batch.set(self._ref(user_id, collection, doc_id), record, merge=merge)
+            batch.commit()
+            total += len(chunk)
+        return total
 
     def delete_all_user_data(self, user_id: str) -> int:
         user_ref = self._db.collection("users").document(user_id)

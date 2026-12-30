@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +40,9 @@ from app.schemas.common import MessageResponse, PaginatedResponse
 from app.security.auth import AuthenticatedUser, get_current_user
 from app.services import ledger_service
 from app.utils.ids import fingerprint_transaction, new_id
-from app.utils.money import paise_to_float, rupees_to_paise
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _categorizer_instance: TransactionCategorizer | None = None
 
@@ -190,18 +192,27 @@ async def list_transactions(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
-    return ledger_service.list_transactions(
-        store,
-        user.uid,
-        account_id=account_id,
-        transaction_type=transaction_type,
-        category=category,
-        start_date=start_date,
-        end_date=end_date,
-        search=search,
-        page=page,
-        page_size=page_size,
-    )
+    try:
+        return ledger_service.list_transactions(
+            store,
+            user.uid,
+            account_id=account_id,
+            transaction_type=transaction_type,
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+            search=search,
+            page=page,
+            page_size=page_size,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("GET /transactions failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to load transactions right now. Please retry.",
+        ) from exc
 
 
 @router.post("/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED, tags=["Transactions"])
@@ -324,6 +335,7 @@ async def parse_statement(
     store: BaseStore = Depends(get_store),
     settings: Settings = Depends(get_settings),
 ):
+    t_total_start = time.perf_counter()
     # Ensure target account belongs to user
     ledger_service.get_account(store, user.uid, account_id)
 
@@ -350,6 +362,7 @@ async def parse_statement(
         except json.JSONDecodeError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid column_mapping_json: {exc}") from exc
 
+    t_extract_start = time.perf_counter()
     try:
         parsed = parse_statement_file(
             filename=filename,
@@ -361,32 +374,45 @@ async def parse_statement(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    pdf_extract_ms = (time.perf_counter() - t_extract_start) * 1000
 
+    t_read_start = time.perf_counter()
     existing_txns = store.list_docs(user.uid, "transactions")
-    existing_fps = {
-        fingerprint_transaction(
-            t.get("account_id", ""),
-            t.get("transaction_date", ""),
-            int(t.get("amount_paise", 0)),
-            t.get("direction", "debit"),
-            t.get("description", ""),
-            t.get("reference") or "",
-        )
-        for t in existing_txns
-        if t.get("account_id") == account_id
-    }
+    db_read_ms = (time.perf_counter() - t_read_start) * 1000
 
+    t_dedup_start = time.perf_counter()
+    existing_fps: set[str] = set()
+    for t in existing_txns:
+        if ledger_service._safe_str(t.get("account_id")) != account_id:
+            continue
+        t_type = ledger_service._normalize_txn_type(t.get("transaction_type"), t.get("direction"))
+        t_dir = ledger_service._normalize_direction(t.get("direction"), t_type)
+        existing_fps.add(
+            fingerprint_transaction(
+                account_id,
+                ledger_service._safe_str(t.get("transaction_date"))[:10],
+                abs(ledger_service._safe_paise(t.get("amount_paise"), t.get("amount"))),
+                t_dir,
+                ledger_service._safe_str(t.get("description")),
+                ledger_service._safe_str(t.get("reference")),
+            )
+        )
+    dedup_ms = (time.perf_counter() - t_dedup_start) * 1000
+
+    t_ml_start = time.perf_counter()
     cat = get_categorizer()
+    preds = cat.predict_batch([(r["description"], r["transaction_type"]) for r in parsed.transactions])
+    ml_categorize_ms = (time.perf_counter() - t_ml_start) * 1000
+
     enriched: list[dict[str, Any]] = []
     seen_in_file: set[str] = set()
     dup_count = 0
-    for row in parsed.transactions:
+    for row, pred in zip(parsed.transactions, preds, strict=True):
         fp = row["fingerprint"]
         is_dup = fp in existing_fps or fp in seen_in_file
         seen_in_file.add(fp)
         if is_dup:
             dup_count += 1
-        pred = cat.predict(row["description"], row["transaction_type"])
         enriched.append({
             **row,
             "account_id": account_id,
@@ -399,10 +425,20 @@ async def parse_statement(
             "is_essential": pred["is_essential"],
         })
 
+    t_xfer_start = time.perf_counter()
     transfer_hints = detect_possible_internal_transfers(enriched, existing_txns)
+    transfer_detect_ms = (time.perf_counter() - t_xfer_start) * 1000
+
     total_credits = round(sum(float(r.get("credit") or 0.0) for r in enriched), 2)
     total_debits = round(sum(float(r.get("debit") or 0.0) for r in enriched), 2)
     import_id = new_id("imp")
+    timings_ms = {
+        "pdf_extract_ms": round(pdf_extract_ms, 1),
+        "db_read_ms": round(db_read_ms, 1),
+        "dedup_ms": round(dedup_ms, 1),
+        "ml_categorize_ms": round(ml_categorize_ms, 1),
+        "transfer_detect_ms": round(transfer_detect_ms, 1),
+    }
     import_doc = {
         "id": import_id,
         "account_id": account_id,
@@ -428,8 +464,11 @@ async def parse_statement(
         "transfer_hints": transfer_hints,
         "status": "pending_review",
     }
+    t_write_start = time.perf_counter()
     store.set_doc(user.uid, "statement_imports", import_id, import_doc)
-    return {**import_doc, "transactions": enriched}
+    timings_ms["db_write_ms"] = round((time.perf_counter() - t_write_start) * 1000, 1)
+    timings_ms["total_ms"] = round((time.perf_counter() - t_total_start) * 1000, 1)
+    return {**import_doc, "transactions": enriched, "timings_ms": timings_ms}
 
 
 class ParseOcrTextRequest(BaseModel):
@@ -457,39 +496,54 @@ async def parse_ocr_statement_text(
         _reconcile_balances,
     )
 
+    t_total_start = time.perf_counter()
     ledger_service.get_account(store, user.uid, payload.account_id)
     warnings: list[str] = [
         f"Extracted on-device using {payload.ocr_engine}; please review dates, amounts, and categories carefully before importing."
     ]
+    t_extract_start = time.perf_counter()
     lines = payload.raw_text.splitlines()
     raw_rows = _extract_lines_to_transactions(lines, payload.account_id, warnings)
     opening_bal, closing_bal, reconciled = _reconcile_balances(raw_rows, warnings)
+    pdf_extract_ms = (time.perf_counter() - t_extract_start) * 1000
 
+    t_read_start = time.perf_counter()
     existing_txns = store.list_docs(user.uid, "transactions")
-    existing_fps = {
-        fingerprint_transaction(
-            t.get("account_id", ""),
-            t.get("transaction_date", ""),
-            int(t.get("amount_paise", 0)),
-            t.get("direction", "debit"),
-            t.get("description", ""),
-            t.get("reference") or "",
-        )
-        for t in existing_txns
-        if t.get("account_id") == payload.account_id
-    }
+    db_read_ms = (time.perf_counter() - t_read_start) * 1000
 
+    t_dedup_start = time.perf_counter()
+    existing_fps: set[str] = set()
+    for t in existing_txns:
+        if ledger_service._safe_str(t.get("account_id")) != payload.account_id:
+            continue
+        t_type = ledger_service._normalize_txn_type(t.get("transaction_type"), t.get("direction"))
+        t_dir = ledger_service._normalize_direction(t.get("direction"), t_type)
+        existing_fps.add(
+            fingerprint_transaction(
+                payload.account_id,
+                ledger_service._safe_str(t.get("transaction_date"))[:10],
+                abs(ledger_service._safe_paise(t.get("amount_paise"), t.get("amount"))),
+                t_dir,
+                ledger_service._safe_str(t.get("description")),
+                ledger_service._safe_str(t.get("reference")),
+            )
+        )
+    dedup_ms = (time.perf_counter() - t_dedup_start) * 1000
+
+    t_ml_start = time.perf_counter()
     cat = get_categorizer()
+    preds = cat.predict_batch([(r["description"], r["transaction_type"]) for r in raw_rows])
+    ml_categorize_ms = (time.perf_counter() - t_ml_start) * 1000
+
     enriched: list[dict[str, Any]] = []
     seen_in_file: set[str] = set()
     dup_count = 0
-    for row in raw_rows:
+    for row, pred in zip(raw_rows, preds, strict=True):
         fp = row["fingerprint"]
         is_dup = fp in existing_fps or fp in seen_in_file
         seen_in_file.add(fp)
         if is_dup:
             dup_count += 1
-        pred = cat.predict(row["description"], row["transaction_type"])
         enriched.append({
             **row,
             "account_id": payload.account_id,
@@ -502,7 +556,9 @@ async def parse_ocr_statement_text(
             "is_essential": pred["is_essential"],
         })
 
+    t_xfer_start = time.perf_counter()
     transfer_hints = detect_possible_internal_transfers(enriched, existing_txns)
+    transfer_detect_ms = (time.perf_counter() - t_xfer_start) * 1000
     import_id = new_id("imp")
     import_doc = {
         "id": import_id,
@@ -523,8 +579,18 @@ async def parse_ocr_statement_text(
         "transfer_hints": transfer_hints,
         "status": "pending_review",
     }
+    t_write_start = time.perf_counter()
     store.set_doc(user.uid, "statement_imports", import_id, import_doc)
-    return {**import_doc, "transactions": enriched}
+    timings_ms = {
+        "pdf_extract_ms": round(pdf_extract_ms, 1),
+        "db_read_ms": round(db_read_ms, 1),
+        "dedup_ms": round(dedup_ms, 1),
+        "ml_categorize_ms": round(ml_categorize_ms, 1),
+        "transfer_detect_ms": round(transfer_detect_ms, 1),
+        "db_write_ms": round((time.perf_counter() - t_write_start) * 1000, 1),
+        "total_ms": round((time.perf_counter() - t_total_start) * 1000, 1),
+    }
+    return {**import_doc, "transactions": enriched, "timings_ms": timings_ms}
 
 
 class ImportRow(BaseModel):
@@ -552,87 +618,15 @@ async def confirm_statement_import(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
-    ledger_service.get_account(store, user.uid, payload.account_id)
-    if payload.idempotency_key:
-        prev = store.get_doc(user.uid, "idempotency_keys", f"stmt_{payload.idempotency_key}")
-        if prev:
-            return {
-                "imported_count": int(prev.get("imported_count", 0)),
-                "skipped_duplicates": int(prev.get("skipped_duplicates", 0)),
-                "errors": [],
-                "idempotent_replay": True,
-            }
-
-    existing_txns = store.list_docs(user.uid, "transactions")
-    existing_fps = {
-        fingerprint_transaction(
-            t.get("account_id", ""),
-            t.get("transaction_date", ""),
-            int(t.get("amount_paise", 0)),
-            t.get("direction", "debit"),
-            t.get("description", ""),
-            t.get("reference") or "",
-        )
-        for t in existing_txns
-        if t.get("account_id") == payload.account_id
-    }
-
-    imported = 0
-    skipped = 0
-    errors: list[str] = []
-    for idx, row in enumerate(payload.rows):
-        amt_paise = rupees_to_paise(row.amount)
-        direction = ledger_service.txn_direction(row.transaction_type)
-        fp = fingerprint_transaction(
-            payload.account_id,
-            row.transaction_date,
-            amt_paise,
-            direction,
-            row.description,
-            row.reference or "",
-        )
-        if payload.skip_duplicates and fp in existing_fps:
-            skipped += 1
-            continue
-        try:
-            create_req = TransactionCreate(
-                account_id=payload.account_id,
-                transaction_type=row.transaction_type,  # type: ignore[arg-type]
-                amount=paise_to_float(amt_paise),
-                category=row.category,
-                description=row.description,
-                transaction_date=row.transaction_date,
-                payment_method=row.payment_method,  # type: ignore[arg-type]
-                reference=row.reference,
-                is_essential=row.is_essential,
-                data_source="statement_import",
-            )
-            ledger_service.create_transaction(store, user.uid, create_req)
-            existing_fps.add(fp)
-            imported += 1
-        except Exception as exc:
-            errors.append(f"Row {idx + 1}: {exc}")
-
-    if payload.idempotency_key:
-        store.set_doc(
-            user.uid,
-            "idempotency_keys",
-            f"stmt_{payload.idempotency_key}",
-            {
-                "id": f"stmt_{payload.idempotency_key}",
-                "imported_count": imported,
-                "skipped_duplicates": skipped,
-            },
-        )
-    if payload.import_id:
-        store.set_doc(
-            user.uid,
-            "statement_imports",
-            payload.import_id,
-            {"status": "imported", "imported_count": imported, "skipped_duplicates": skipped},
-            merge=True,
-        )
-    return {"imported_count": imported, "skipped_duplicates": skipped, "errors": errors}
+    return ledger_service.bulk_create_transactions(
+        store=store,
+        user_id=user.uid,
+        account_id=payload.account_id,
+        rows=[row.model_dump() for row in payload.rows],
+        skip_duplicates=payload.skip_duplicates,
+        idempotency_key=payload.idempotency_key,
+        import_id=payload.import_id,
+    )
 
 
 @router.get("/statements/history", tags=["Statements"])

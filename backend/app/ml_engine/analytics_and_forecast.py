@@ -33,8 +33,17 @@ def _monthly_series(transactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ttype = t.get("transaction_type")
         if ttype in {"transfer_in", "transfer_out"}:
             continue
-        mk = month_key(t["transaction_date"])
-        amt = int(t.get("amount_paise", 0))
+        raw_date = t.get("transaction_date")
+        if not raw_date:
+            continue
+        try:
+            mk = month_key(str(raw_date))
+        except Exception:
+            continue
+        try:
+            amt = int(t.get("amount_paise", 0) or 0)
+        except (TypeError, ValueError):
+            continue
         if ttype in {"income", "refund"}:
             buckets[mk]["income"] += amt
         elif ttype == "expense":

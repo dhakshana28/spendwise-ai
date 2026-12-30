@@ -14,8 +14,12 @@ Key accounting invariants:
 
 from __future__ import annotations
 
+import logging
+import math
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -35,8 +39,117 @@ from app.schemas.accounts import (
     TransferCreate,
 )
 from app.utils.dates import month_key, parse_date_flexible, today_iso, utc_now_iso
-from app.utils.ids import mask_account_number, new_id
+from app.utils.ids import fingerprint_transaction, mask_account_number, new_id
 from app.utils.money import paise_to_float, rupees_to_paise
+
+logger = logging.getLogger(__name__)
+
+VALID_TRANSACTION_TYPES = {
+    "income",
+    "expense",
+    "loan_principal",
+    "loan_interest",
+    "investment_contribution",
+    "investment_withdrawal",
+    "refund",
+    "transfer_in",
+    "transfer_out",
+}
+VALID_CREATABLE_TXN_TYPES = {
+    "income",
+    "expense",
+    "loan_principal",
+    "loan_interest",
+    "investment_contribution",
+    "investment_withdrawal",
+    "refund",
+}
+VALID_PAYMENT_METHODS = {
+    "upi",
+    "neft_rtgs_imps",
+    "debit_card",
+    "credit_card",
+    "cash",
+    "net_banking",
+    "auto_debit",
+    "cheque",
+    "other",
+}
+
+
+def _safe_str(val: Any, default: str = "") -> str:
+    if val is None:
+        return default
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return str(val)
+
+
+def _safe_paise(val: Any, fallback_rupees: Any = None) -> int:
+    if val is not None:
+        try:
+            f = float(val)
+            if math.isfinite(f):
+                return int(round(f))
+        except (TypeError, ValueError):
+            pass
+    if fallback_rupees is not None:
+        try:
+            f = float(fallback_rupees)
+            if math.isfinite(f):
+                return rupees_to_paise(f)
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
+def _safe_finite_float(val: Any, default: float | None = None) -> float | None:
+    if val is None:
+        return default
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_txn_type(raw: Any, direction_hint: Any = None) -> str:
+    s = _safe_str(raw).strip().lower()
+    if s in VALID_TRANSACTION_TYPES:
+        return s
+    if s in {"credit", "cr", "deposit"}:
+        return "income"
+    if s in {"debit", "dr", "withdrawal"}:
+        return "expense"
+    d = _safe_str(direction_hint).strip().lower()
+    return "income" if d == "credit" else "expense"
+
+
+def _normalize_payment_method(raw: Any) -> str:
+    s = _safe_str(raw, "upi").strip().lower()
+    if s in VALID_PAYMENT_METHODS:
+        return s
+    aliases = {
+        "bank_transfer": "net_banking",
+        "netbanking": "net_banking",
+        "neft": "neft_rtgs_imps",
+        "rtgs": "neft_rtgs_imps",
+        "imps": "neft_rtgs_imps",
+        "card": "debit_card",
+        "debit": "debit_card",
+        "credit": "credit_card",
+        "nach": "auto_debit",
+        "ecs": "auto_debit",
+        "check": "cheque",
+    }
+    return aliases.get(s, "other")
+
+
+def _normalize_direction(raw: Any, txn_type: str) -> str:
+    s = _safe_str(raw).strip().lower()
+    if s in {"credit", "debit"}:
+        return s
+    return txn_direction(txn_type)
 
 CREDIT_TYPES = {"income", "investment_withdrawal", "refund", "transfer_in"}
 DEBIT_TYPES = {"expense", "loan_principal", "loan_interest", "investment_contribution", "transfer_out"}
@@ -73,61 +186,77 @@ def txn_delta_paise(txn_type: str, amount_paise: int) -> int:
 
 
 def _format_account(doc: dict[str, Any]) -> dict[str, Any]:
-    opening_paise = int(doc.get("opening_balance_paise", 0))
-    current_paise = int(doc.get("current_balance_paise", opening_paise))
-    od_paise = int(doc.get("overdraft_limit_paise", 0))
+    opening_paise = _safe_paise(doc.get("opening_balance_paise"), doc.get("opening_balance"))
+    current_paise = _safe_paise(doc.get("current_balance_paise"), opening_paise / 100.0)
+    od_paise = _safe_paise(doc.get("overdraft_limit_paise"), doc.get("overdraft_limit"))
+    acc_type = _safe_str(doc.get("account_type"), "savings").lower()
+    if acc_type not in {"savings", "current", "salary", "overdraft", "nro_nre", "cash_wallet", "other"}:
+        acc_type = "other"
+    acc_status = _safe_str(doc.get("status"), "active").lower()
+    if acc_status not in {"active", "archived"}:
+        acc_status = "active"
+    updated_at = _safe_str(doc.get("updated_at"), "")
     return {
-        "id": doc["id"],
-        "user_id": doc["user_id"],
-        "bank_name": doc["bank_name"],
-        "nickname": doc["nickname"],
-        "account_type": doc["account_type"],
+        "id": _safe_str(doc.get("id"), ""),
+        "user_id": _safe_str(doc.get("user_id"), ""),
+        "bank_name": _safe_str(doc.get("bank_name"), "Bank"),
+        "nickname": _safe_str(doc.get("nickname"), _safe_str(doc.get("bank_name"), "Account")),
+        "account_type": acc_type,
         "masked_account_number": doc.get("masked_account_number"),
         "opening_balance": paise_to_float(opening_paise),
         "current_balance": paise_to_float(current_paise),
         "opening_balance_paise": opening_paise,
         "current_balance_paise": current_paise,
         "overdraft_limit": paise_to_float(od_paise),
-        "currency": doc.get("currency", "INR"),
-        "balance_updated_at": doc.get("balance_updated_at", doc.get("updated_at", "")),
-        "status": doc.get("status", "active"),
+        "currency": _safe_str(doc.get("currency"), "INR").upper()[:3] or "INR",
+        "balance_updated_at": _safe_str(doc.get("balance_updated_at"), updated_at),
+        "status": acc_status,
         "include_in_planning": bool(doc.get("include_in_planning", True)),
         "is_primary": bool(doc.get("is_primary", False)),
-        "is_wallet": doc.get("account_type") == "cash_wallet",
+        "is_wallet": acc_type == "cash_wallet",
         "verification_status": "manually_recorded",
-        "data_source": doc.get("data_source", "manual"),
-        "notes": doc.get("notes"),
-        "created_at": doc.get("created_at", ""),
-        "updated_at": doc.get("updated_at", ""),
+        "data_source": _safe_str(doc.get("data_source"), "manual"),
+        "notes": _safe_str(doc.get("notes")) if doc.get("notes") is not None else None,
+        "created_at": _safe_str(doc.get("created_at"), ""),
+        "updated_at": updated_at,
     }
 
 
 def _format_transaction(doc: dict[str, Any], account_names: dict[str, str] | None = None) -> dict[str, Any]:
-    amount_paise = int(doc.get("amount_paise", 0))
+    amount_paise = abs(_safe_paise(doc.get("amount_paise"), doc.get("amount")))
+    acc_id = _safe_str(doc.get("account_id"), "")
+    t_type = _normalize_txn_type(doc.get("transaction_type"), doc.get("direction"))
+    direction = _normalize_direction(doc.get("direction"), t_type)
+    raw_date = _safe_str(doc.get("transaction_date"), today_iso())
+    if not raw_date.strip():
+        raw_date = today_iso()
+    cat_default = "Other income" if direction == "credit" else "Other expenses"
+    category = _safe_str(doc.get("category"), cat_default).strip() or cat_default
+    rec_freq = doc.get("recurring_frequency")
     return {
-        "id": doc["id"],
-        "user_id": doc["user_id"],
-        "account_id": doc["account_id"],
-        "account_name": (account_names or {}).get(doc["account_id"], doc.get("account_name")),
-        "transaction_type": doc["transaction_type"],
-        "direction": doc.get("direction", txn_direction(doc["transaction_type"])),
+        "id": _safe_str(doc.get("id"), ""),
+        "user_id": _safe_str(doc.get("user_id"), ""),
+        "account_id": acc_id,
+        "account_name": (account_names or {}).get(acc_id, _safe_str(doc.get("account_name")) or None),
+        "transaction_type": t_type,
+        "direction": direction,
         "amount": paise_to_float(amount_paise),
         "amount_paise": amount_paise,
-        "category": doc.get("category", "Other expenses"),
-        "predicted_category": doc.get("predicted_category"),
-        "category_confidence": doc.get("category_confidence"),
-        "category_source": doc.get("category_source"),
-        "description": doc.get("description", ""),
-        "transaction_date": doc.get("transaction_date", today_iso()),
-        "payment_method": doc.get("payment_method", "upi"),
-        "reference": doc.get("reference"),
+        "category": category,
+        "predicted_category": _safe_str(doc.get("predicted_category")) or None,
+        "category_confidence": _safe_finite_float(doc.get("category_confidence")),
+        "category_source": _safe_str(doc.get("category_source")) or None,
+        "description": _safe_str(doc.get("description"), ""),
+        "transaction_date": raw_date[:10] if len(raw_date) >= 10 else raw_date,
+        "payment_method": _normalize_payment_method(doc.get("payment_method")),
+        "reference": _safe_str(doc.get("reference")) or None,
         "is_recurring": bool(doc.get("is_recurring", False)),
-        "recurring_frequency": doc.get("recurring_frequency"),
+        "recurring_frequency": _safe_str(rec_freq) or None,
         "is_essential": bool(doc.get("is_essential", True)),
-        "transfer_id": doc.get("transfer_id"),
-        "data_source": doc.get("data_source", "manual"),
-        "created_at": doc.get("created_at", ""),
-        "updated_at": doc.get("updated_at", ""),
+        "transfer_id": _safe_str(doc.get("transfer_id")) or None,
+        "data_source": _safe_str(doc.get("data_source"), "manual") or "manual",
+        "created_at": _safe_str(doc.get("created_at"), ""),
+        "updated_at": _safe_str(doc.get("updated_at"), ""),
     }
 
 
@@ -477,7 +606,10 @@ def create_transfer(store: BaseStore, user_id: str, payload: TransferCreate) -> 
 
 def list_transfers(store: BaseStore, user_id: str) -> list[dict[str, Any]]:
     items = store.list_docs(user_id, "fund_transfers")
-    items.sort(key=lambda x: (x.get("transfer_date", ""), x.get("created_at", "")), reverse=True)
+    items.sort(
+        key=lambda x: (_safe_str(x.get("transfer_date")), _safe_str(x.get("created_at"))),
+        reverse=True,
+    )
     return items
 
 
@@ -674,6 +806,253 @@ def delete_transaction(store: BaseStore, user_id: str, txn_id: str) -> dict[str,
     return store.run_atomic(_op)
 
 
+def bulk_create_transactions(
+    store: BaseStore,
+    user_id: str,
+    account_id: str,
+    rows: list[dict[str, Any]],
+    skip_duplicates: bool = True,
+    idempotency_key: str | None = None,
+    import_id: str | None = None,
+    chunk_size: int = 400,
+) -> dict[str, Any]:
+    """Import hundreds or thousands of statement transactions using batched writes.
+
+    Performance & consistency guarantees:
+    - Reads target account and existing transactions ONCE (not per row).
+    - Deduplicates strictly by SHA-256 fingerprint across both existing records and intra-batch rows.
+    - Sorts valid rows chronologically so historical statements don't trigger premature overdraft errors.
+    - Commits transactions + updated account balance (+ idempotency marker on final chunk)
+      in atomic chunks of <= 400 transactions per WriteBatch (safely below Firestore's 500-op limit).
+    - If a multi-chunk import is interrupted mid-way, every committed chunk keeps its account balance
+      exact and retrying safely skips already-written rows via fingerprint deduplication.
+    """
+    t_total_start = time.perf_counter()
+
+    t_read_start = time.perf_counter()
+    if idempotency_key:
+        prev = store.get_doc(user_id, "idempotency_keys", f"stmt_{idempotency_key}")
+        if prev:
+            return {
+                "imported_count": int(prev.get("imported_count", 0)),
+                "skipped_duplicates": int(prev.get("skipped_duplicates", 0)),
+                "errors": [],
+                "idempotent_replay": True,
+                "timings_ms": {
+                    "db_read_ms": round((time.perf_counter() - t_read_start) * 1000, 1),
+                    "dedup_ms": 0.0,
+                    "db_write_ms": 0.0,
+                    "total_ms": round((time.perf_counter() - t_total_start) * 1000, 1),
+                },
+            }
+
+    acc = store.get_doc(user_id, "financial_accounts", account_id)
+    if not acc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account '{account_id}' not found.")
+    if acc.get("status") == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Account '{acc.get('nickname', account_id)}' is archived.",
+        )
+
+    existing_txns = store.list_docs(user_id, "transactions")
+    db_read_ms = (time.perf_counter() - t_read_start) * 1000
+
+    t_dedup_start = time.perf_counter()
+    existing_fps: set[str] = set()
+    for t in existing_txns:
+        if _safe_str(t.get("account_id")) != account_id:
+            continue
+        t_date = _safe_str(t.get("transaction_date"))[:10]
+        t_amt = abs(_safe_paise(t.get("amount_paise"), t.get("amount")))
+        t_type = _normalize_txn_type(t.get("transaction_type"), t.get("direction"))
+        t_dir = _normalize_direction(t.get("direction"), t_type)
+        existing_fps.add(
+            fingerprint_transaction(
+                account_id,
+                t_date,
+                t_amt,
+                t_dir,
+                _safe_str(t.get("description")),
+                _safe_str(t.get("reference")),
+            )
+        )
+
+    prepared_rows: list[tuple[str, int, dict[str, Any]]] = []
+    errors: list[str] = []
+    for idx, raw in enumerate(rows):
+        try:
+            iso_date = parse_date_flexible(raw["transaction_date"]).isoformat()
+            amt_paise = rupees_to_paise(float(raw["amount"]))
+            if amt_paise <= 0:
+                raise ValueError("Transaction amount must be positive.")
+            t_type = _safe_str(raw.get("transaction_type"), "expense").strip().lower()
+            if t_type not in VALID_CREATABLE_TXN_TYPES:
+                raise ValueError(f"Unsupported transaction_type '{t_type}'.")
+            desc = _safe_str(raw.get("description")).strip()
+            if not desc:
+                raise ValueError("Transaction description cannot be empty.")
+            pm = _normalize_payment_method(raw.get("payment_method", "net_banking"))
+            ref = _safe_str(raw.get("reference")).strip() or None
+            cat_raw = _safe_str(raw.get("category")).strip()
+            direction = txn_direction(t_type)
+            chosen_cat = cat_raw or ("Other income" if direction == "credit" else "Other expenses")
+            fp = fingerprint_transaction(account_id, iso_date, amt_paise, direction, desc, ref or "")
+            prepared_rows.append(
+                (
+                    iso_date,
+                    idx,
+                    {
+                        "iso_date": iso_date,
+                        "amt_paise": amt_paise,
+                        "t_type": t_type,
+                        "direction": direction,
+                        "description": desc[:300],
+                        "payment_method": pm,
+                        "reference": ref[:80] if ref else None,
+                        "category": chosen_cat[:60],
+                        "is_essential": bool(raw.get("is_essential", True)),
+                        "cat_source": "user" if cat_raw else "default",
+                        "fp": fp,
+                    },
+                )
+            )
+        except Exception as exc:
+            errors.append(f"Row {idx + 1}: {exc}")
+
+    # Process chronologically while preserving original row order within each date
+    prepared_rows.sort(key=lambda item: (item[0], item[1]))
+
+    skipped = 0
+    to_insert: list[tuple[str, str, dict[str, Any]]] = []
+    delta_queue: list[int] = []
+    acc_name = _safe_str(acc.get("nickname"), _safe_str(acc.get("bank_name"), "Account"))
+    running_bal = _safe_paise(acc.get("current_balance_paise"), acc.get("current_balance"))
+    acc_type = _safe_str(acc.get("account_type"), "savings").lower()
+    od_limit_paise = _safe_paise(acc.get("overdraft_limit_paise"), acc.get("overdraft_limit"))
+    floor_paise = -od_limit_paise if (acc_type == "overdraft" or od_limit_paise > 0) else 0
+    now = utc_now_iso()
+
+    for _, orig_idx, item in prepared_rows:
+        fp = item["fp"]
+        if skip_duplicates and fp in existing_fps:
+            skipped += 1
+            continue
+        delta = txn_delta_paise(item["t_type"], item["amt_paise"])
+        next_bal = running_bal + delta
+        if delta < 0 and next_bal < floor_paise:
+            avail = paise_to_float(running_bal + od_limit_paise)
+            errors.append(
+                f"Row {orig_idx + 1}: Insufficient balance in '{acc_name}'. Available funds: ₹{avail:,.2f}."
+            )
+            continue
+        running_bal = next_bal
+        existing_fps.add(fp)
+        txn_id = new_id("txn")
+        doc = {
+            "id": txn_id,
+            "user_id": user_id,
+            "account_id": account_id,
+            "account_name": acc_name,
+            "transaction_type": item["t_type"],
+            "direction": item["direction"],
+            "amount_paise": item["amt_paise"],
+            "category": item["category"],
+            "predicted_category": item["category"],
+            "category_confidence": None,
+            "category_source": item["cat_source"],
+            "description": item["description"],
+            "transaction_date": item["iso_date"],
+            "payment_method": item["payment_method"],
+            "reference": item["reference"],
+            "is_recurring": False,
+            "recurring_frequency": None,
+            "is_essential": item["is_essential"],
+            "transfer_id": None,
+            "data_source": "statement_import",
+            "created_at": now,
+            "updated_at": now,
+        }
+        to_insert.append(("transactions", txn_id, doc))
+        delta_queue.append(delta)
+
+    dedup_ms = (time.perf_counter() - t_dedup_start) * 1000
+
+    # Commit atomically in safe chunks (<=400 txn writes + 1 account balance update + <=1 meta doc)
+    t_write_start = time.perf_counter()
+    safe_chunk = max(1, min(chunk_size, 400))
+    committed_bal = _safe_paise(acc.get("current_balance_paise"), acc.get("current_balance"))
+    imported = 0
+    chunk_count = 0
+
+    if to_insert:
+        total_chunks = (len(to_insert) + safe_chunk - 1) // safe_chunk
+        for c_idx in range(total_chunks):
+            start = c_idx * safe_chunk
+            end = min(start + safe_chunk, len(to_insert))
+            chunk_writes = list(to_insert[start:end])
+            chunk_delta = sum(delta_queue[start:end])
+            committed_bal += chunk_delta
+            acc_updated = dict(acc)
+            acc_updated["current_balance_paise"] = committed_bal
+            acc_updated["balance_updated_at"] = utc_now_iso()
+            chunk_writes.append(("financial_accounts", account_id, acc_updated))
+
+            is_last = c_idx == total_chunks - 1
+            if is_last and idempotency_key:
+                chunk_writes.append(
+                    (
+                        "idempotency_keys",
+                        f"stmt_{idempotency_key}",
+                        {
+                            "id": f"stmt_{idempotency_key}",
+                            "imported_count": imported + (end - start),
+                            "skipped_duplicates": skipped,
+                        },
+                    )
+                )
+            store.batch_set_docs(user_id, chunk_writes, merge=False)
+            imported += end - start
+            chunk_count += 1
+    else:
+        if idempotency_key:
+            store.set_doc(
+                user_id,
+                "idempotency_keys",
+                f"stmt_{idempotency_key}",
+                {
+                    "id": f"stmt_{idempotency_key}",
+                    "imported_count": 0,
+                    "skipped_duplicates": skipped,
+                },
+            )
+
+    if import_id:
+        store.set_doc(
+            user_id,
+            "statement_imports",
+            import_id,
+            {"status": "imported", "imported_count": imported, "skipped_duplicates": skipped},
+            merge=True,
+        )
+    db_write_ms = (time.perf_counter() - t_write_start) * 1000
+    total_ms = (time.perf_counter() - t_total_start) * 1000
+
+    return {
+        "imported_count": imported,
+        "skipped_duplicates": skipped,
+        "errors": errors,
+        "new_balance": paise_to_float(committed_bal),
+        "chunk_count": chunk_count,
+        "timings_ms": {
+            "db_read_ms": round(db_read_ms, 1),
+            "dedup_ms": round(dedup_ms, 1),
+            "db_write_ms": round(db_write_ms, 1),
+            "total_ms": round(total_ms, 1),
+        },
+    }
+
+
 def list_transactions(
     store: BaseStore,
     user_id: str,
@@ -686,32 +1065,56 @@ def list_transactions(
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
-    accounts = {a["id"]: a["nickname"] for a in store.list_docs(user_id, "financial_accounts")}
-    docs = store.list_docs(user_id, "transactions")
+    cols, _ = fetch_user_collections_parallel(store, user_id, ["financial_accounts", "transactions"])
+    accounts: dict[str, str] = {}
+    for a in cols["financial_accounts"]:
+        aid = _safe_str(a.get("id"))
+        if aid:
+            accounts[aid] = _safe_str(a.get("nickname"), _safe_str(a.get("bank_name"), "Account"))
+
+    docs = cols["transactions"]
     s_norm = search.lower().strip() if search else None
-    filtered: list[dict[str, Any]] = []
+    cat_norm = category.lower().strip() if category else None
+    type_norm = transaction_type.strip().lower() if transaction_type else None
+    filtered: list[tuple[str, str, dict[str, Any]]] = []
     for doc in docs:
-        if account_id and doc.get("account_id") != account_id:
-            continue
-        if transaction_type and doc.get("transaction_type") != transaction_type:
-            continue
-        if category and doc.get("category", "").lower() != category.lower():
-            continue
-        tdate = doc.get("transaction_date", "")
-        if start_date and tdate < start_date:
-            continue
-        if end_date and tdate > end_date:
-            continue
-        if s_norm:
-            hay = f"{doc.get('description', '')} {doc.get('category', '')} {doc.get('reference', '')}".lower()
-            if s_norm not in hay:
+        try:
+            doc_acc = _safe_str(doc.get("account_id"))
+            if account_id and doc_acc != account_id:
                 continue
-        filtered.append(doc)
-    filtered.sort(key=lambda x: (x.get("transaction_date", ""), x.get("created_at", "")), reverse=True)
+            doc_type = _normalize_txn_type(doc.get("transaction_type"), doc.get("direction"))
+            if type_norm and doc_type != type_norm:
+                continue
+            doc_cat = _safe_str(doc.get("category"))
+            if cat_norm and doc_cat.lower() != cat_norm:
+                continue
+            tdate = _safe_str(doc.get("transaction_date"))[:10]
+            if start_date and tdate < start_date:
+                continue
+            if end_date and tdate > end_date:
+                continue
+            if s_norm:
+                hay = (
+                    f"{_safe_str(doc.get('description'))} "
+                    f"{doc_cat} "
+                    f"{_safe_str(doc.get('reference'))}"
+                ).lower()
+                if s_norm not in hay:
+                    continue
+            filtered.append((tdate, _safe_str(doc.get("created_at")), doc))
+        except Exception as exc:
+            logger.warning(
+                "Skipped unreadable transaction record during listing (%s: %s)",
+                type(exc).__name__,
+                _safe_str(doc.get("id"), "unknown"),
+            )
+            continue
+
+    filtered.sort(key=lambda item: (item[0], item[1]), reverse=True)
     total = len(filtered)
     start = (page - 1) * page_size
     end = start + page_size
-    page_items = [_format_transaction(d, accounts) for d in filtered[start:end]]
+    page_items = [_format_transaction(item[2], accounts) for item in filtered[start:end]]
     return {
         "items": page_items,
         "total": total,
@@ -976,11 +1379,11 @@ def compute_financial_snapshot(
     essential_expense_paise = 0
     discretionary_expense_paise = 0
     for t in txns:
-        tdate = t.get("transaction_date", "")
+        tdate = _safe_str(t.get("transaction_date"))
         if not tdate.startswith(cur_month):
             continue
-        ttype = t.get("transaction_type")
-        amt = int(t.get("amount_paise", 0))
+        ttype = _normalize_txn_type(t.get("transaction_type"), t.get("direction"))
+        amt = abs(_safe_paise(t.get("amount_paise"), t.get("amount")))
         if ttype in {"income", "refund"}:
             monthly_income_paise += amt
         elif ttype == "expense":
