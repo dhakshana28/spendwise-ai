@@ -607,4 +607,64 @@ def test_conversational_fallback_is_question_specific_never_generic_summary(clie
     assert "x-goog-api-key" not in str(r_diag.json()).lower()
 
 
+def test_context_off_still_calls_gemini_and_runs_explicit_emi():
+    from unittest.mock import MagicMock, patch
+
+    from app.ai_assistant.assistant import generate_assistant_reply, needs_financial_context
+
+    # Standalone EMI calculation needs zero personal Firestore reads
+    q_emi = "Calculate EMI for a 5 lakh loan at 9% for 5 years."
+    assert needs_financial_context(q_emi) is False
+
+    settings = Settings(
+        app_env="test",
+        storage_backend="local",
+        gemini_api_key="dummy-key",
+        gemini_model="gemini-3.5-flash-lite",
+    )
+    ok_resp = MagicMock(status_code=200)
+    ok_resp.raise_for_status.return_value = None
+    ok_resp.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": "Your monthly EMI is ₹10,379.18."}]}}]
+    }
+
+    # Context OFF MUST still call Gemini for greetings, concepts, Tanglish, AND explicit math!
+    with patch("httpx.Client.post", return_value=ok_resp) as mock_post:
+        for q in (
+            "Hi",
+            "What is SIP?",
+            "Explain FD and RD.",
+            q_emi,
+            "Enaku SWP pathi simple ah sollu.",
+        ):
+            res = generate_assistant_reply(
+                settings=settings,
+                question=q,
+                snapshot={},
+                include_context=False,
+                consent_confirmed=False,
+            )
+            assert res["mode"] == "gemini"
+            assert res["model"] == "gemini-3.5-flash-lite"
+            assert res["context_shared"] is False
+            if q == q_emi:
+                emi_info = res["verified_facts"]["explicit_emi_calculation"]
+                assert emi_info["loan_principal"] == 500000.0
+                assert abs(emi_info["monthly_emi"] - 10379.18) < 0.05
+        assert mock_post.call_count == 5
+
+    # Even if Gemini is offline, Context OFF explicit EMI returns exact math (NOT "enable context sharing")!
+    outage_settings = Settings(app_env="test", storage_backend="local", gemini_api_key="")
+    res_fb = generate_assistant_reply(
+        settings=outage_settings,
+        question=q_emi,
+        snapshot={},
+        include_context=False,
+        consent_confirmed=False,
+    )
+    assert "₹10,379.18" in res_fb["reply"]
+    assert "did not enable financial context" not in res_fb["reply"].lower()
+
+
+
 

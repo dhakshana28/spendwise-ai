@@ -202,6 +202,16 @@ def needs_financial_context(question: str) -> bool:
     )
     if any(p in low for p in pure_concept_patterns) and not any(s in low for s in strong_personal_signals):
         return False
+    # Standalone explicit EMI math queries ("Calculate EMI for a 5 lakh loan at 9% for 5 years")
+    # need zero personal Firestore records unless user asks "can I afford" / "my ".
+    if (
+        "emi" in low
+        and re.search(r"\d", low)
+        and "%" in low
+        and any(u in low for u in ("year", "yr", "month", "mo"))
+        and not any(p in low for p in ("afford", "my ", "i have", "i earn", "surplus", "enaku", "ennoda"))
+    ):
+        return False
     return True
 
 
@@ -347,9 +357,32 @@ def compute_verified_facts(
     else:
         facts["emergency_runway_months"] = None
 
-    # Exact purchase analysis if question mentions buying/affording/loan/car/house
+    # Standalone explicit EMI calculation (works identically with Context ON or OFF — zero personal data required!)
     scenario = _extract_purchase_scenario(question)
-    if scenario.get("purchase_cost") and any(
+    if (
+        scenario.get("purchase_cost")
+        and "annual_interest_rate" in scenario
+        and "tenure_months" in scenario
+        and "down_payment" not in scenario
+        and "emi" in low
+        and not any(k in low for k in ("afford", "i have", "available", "my "))
+    ):
+        principal = float(scenario["purchase_cost"])
+        rate_pct = float(scenario["annual_interest_rate"])
+        tenure_m = int(scenario["tenure_months"])
+        emi_val = float(calculate_emi(principal, rate_pct, tenure_m))
+        tot_repay = round(emi_val * tenure_m, 2)
+        tot_int = round(max(0.0, tot_repay - principal), 2)
+        facts["explicit_emi_calculation"] = {
+            "loan_principal": round(principal, 2),
+            "annual_interest_rate_pct": rate_pct,
+            "tenure_months": tenure_m,
+            "monthly_emi": round(emi_val, 2),
+            "total_interest": tot_int,
+            "total_repayment": tot_repay,
+            "source": "user_provided_inputs",
+        }
+    elif scenario.get("purchase_cost") and any(
         k in low for k in ("afford", "loan", "car", "house", "home", "buy", "purchase", "emi", "down payment")
     ):
         cost = float(scenario["purchase_cost"])
@@ -821,13 +854,25 @@ def _deterministic_fallback(question: str, facts: dict[str, Any], include_contex
     low = (question or "").lower()
     sections: list[str] = []
 
+    exp_emi = facts.get("explicit_emi_calculation")
+    if exp_emi:
+        return (
+            f"### EMI Calculation ({format_inr(exp_emi['loan_principal'])})\n\n"
+            f"- **Loan amount:** {format_inr(exp_emi['loan_principal'])}\n"
+            f"- **Interest rate:** {exp_emi['annual_interest_rate_pct']}% p.a.\n"
+            f"- **Tenure:** {exp_emi['tenure_months']} months\n"
+            f"- **Monthly EMI:** **{format_inr(exp_emi['monthly_emi'])}**\n"
+            f"- **Total interest:** {format_inr(exp_emi['total_interest'])}\n"
+            f"- **Total repayment:** {format_inr(exp_emi['total_repayment'])}"
+        )
+
     if not include_context:
         if concept:
             return concept
         return (
-            "Live AI explanations are temporarily unavailable right now, and financial context sharing is **OFF**.\n\n"
-            "You can tap **Retry** in a moment, ask a basic concept question (like *What is SIP?*, *FD vs RD*, or *What is a home loan?*), "
-            "or use the calculators under **Planner**."
+            "Live AI responses are temporarily unavailable right now.\n\n"
+            "Please tap **Retry** in a moment, ask a concept question (like *What is SIP?*, *FD vs RD*, or *What is a home loan?*), "
+            "or include exact numbers (e.g., *Calculate EMI for a 5 lakh loan at 9% for 5 years*)."
         )
 
     inc = facts.get("effective_income_used", 0.0)
@@ -1178,15 +1223,19 @@ def generate_assistant_reply(
                 if t_text:
                     contents.append({"role": role, "parts": [{"text": t_text}]})
 
-        # Strip personal balances when consent was withheld OR when query is a pure concept/greeting.
+        # Strip personal balances when consent was withheld, while keeping user-provided math!
+        non_personal_keys = {"purchase_analysis", "purchase_validation_error", "explicit_emi_calculation"}
         prompt_facts = facts if use_context else {
-            k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error"}
+            k: v for k, v in facts.items() if k in non_personal_keys
         }
-        ctx_line = (
-            f"VERIFIED_FACTS (authoritative backend numbers):\n{prompt_facts}"
-            if use_context and prompt_facts
-            else "Personal financial context sharing is OFF or not needed for this general question. Answer directly without referencing any user balances."
-        )
+        if use_context and prompt_facts:
+            ctx_line = f"VERIFIED_FACTS (authoritative backend numbers):\n{prompt_facts}"
+        elif prompt_facts:
+            ctx_line = (
+                f"VERIFIED_USER_CALCULATION (calculated ONLY from numbers typed by the user; no saved records accessed):\n{prompt_facts}"
+            )
+        else:
+            ctx_line = "Personal financial context sharing is OFF or not needed for this question. Answer directly and conversationally without referencing any user balances."
         prompt = f"USER_QUESTION:\n{clean_question}\n\n{ctx_line}"
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
@@ -1325,7 +1374,7 @@ def generate_assistant_reply(
             "suggested_screen": facts.get("suggested_screen"),
             "follow_up_prompts": _build_follow_ups(clean_question, facts),
             "verified_facts": facts if use_context else {
-                k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error"}
+                k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error", "explicit_emi_calculation"}
             },
             "warning": warn,
         }
