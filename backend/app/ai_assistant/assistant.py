@@ -67,6 +67,16 @@ def needs_financial_context(question: str) -> bool:
         "explain stp",
         "explain emi",
         "explain apr",
+        "what is sip",
+        "what is fd",
+        "what is rd",
+        "what is swp",
+        "what is stp",
+        "what is emi",
+        "what is apr",
+        "what is dicgc",
+        "what is mutual fund",
+        "what is compound",
         "difference between",
     )
     personal_signals = (
@@ -81,6 +91,9 @@ def needs_financial_context(question: str) -> bool:
         "account",
         "balance",
         "spend today",
+        "spend this",
+        "safe to spend",
+        "safe-to-spend",
         "budget",
         "upcoming",
         "next week",
@@ -105,6 +118,26 @@ def needs_financial_context(question: str) -> bool:
     if any(p in low for p in pure_meta) and not any(s in low for s in personal_signals):
         return False
     return True
+
+
+def classify_assistant_collections(question: str) -> tuple[list[str], bool]:
+    """Return minimal `(collections, include_budget_doc)` needed for a personalised AI query."""
+    low = (question or "").strip().lower()
+    if any(k in low for k in ("next week", "coming up", "upcoming", "calendar", "due date", "next month's emi", "next month emi")):
+        return (
+            ["financial_accounts", "assets", "liabilities", "transactions", "financial_goals", "calendar_events", "calendar_reviews"],
+            False,
+        )
+    if any(k in low for k in ("budget", "overspend", "exceeded", "monthly limit")):
+        return (["financial_accounts", "transactions", "liabilities", "financial_goals"], True)
+    if any(k in low for k in ("spend today", "safe to spend", "safe-to-spend", "buy a phone", "spend this month", "selavu panna")):
+        return (["financial_accounts", "transactions", "liabilities", "financial_goals"], True)
+    if any(k in low for k in ("portfolio", "concentrated", "market falls", "diversified", "investment risk", "dicgc", "auto-sweep", "auto sweep", "sweep fd")):
+        return (["financial_accounts", "assets"], False)
+    if any(k in low for k in ("credit card", "minimum due", "card debt")):
+        return (["financial_accounts", "liabilities"], False)
+    # Default financial snapshot set (covers loan/purchase/retirement/general personal questions)
+    return (["financial_accounts", "assets", "liabilities", "transactions", "financial_goals"], False)
 
 
 def _mask_sensitive_numbers(text: str) -> str:
@@ -797,50 +830,65 @@ def generate_assistant_reply(
         data: dict[str, Any] | None = None
         used_model = candidate_models[0]
         last_exc: Exception | None = None
-        per_model_timeout = min(20.0, float(settings.gemini_timeout_seconds))
-        with httpx.Client(timeout=per_model_timeout) as client:
-            for model_name in candidate_models:
-                url = (
-                    f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{model_name}:generateContent"
-                )
-                try:
+        import time as _time
+
+        # Strict wall-clock budget (22s max across all fallback models) so the backend
+        # always responds well inside Flutter's request timeout with either Gemini or fallback.
+        total_budget_s = min(22.0, float(settings.gemini_timeout_seconds))
+        deadline = _time.monotonic() + total_budget_s
+        for model_name in candidate_models:
+            remaining = deadline - _time.monotonic()
+            if remaining <= 1.0:
+                if last_exc is None:
+                    last_exc = httpx.TimeoutException("Gemini total time budget exceeded.")
+                break
+            per_attempt_timeout = min(12.0, max(2.0, remaining))
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model_name}:generateContent"
+            )
+            try:
+                with httpx.Client(timeout=per_attempt_timeout) as client:
                     res = client.post(url, headers=headers, json=payload)
-                    if res.status_code == 404:
-                        _UNAVAILABLE_MODELS.add(model_name)
-                    if res.status_code in {404, 429, 503} and model_name != candidate_models[-1]:
-                        if res.status_code == 429:
-                            import time
-                            ra = res.headers.get("Retry-After")
-                            if ra and ra.isdigit():
-                                time.sleep(min(2.5, float(ra)))
-                        logger.warning(
-                            "Gemini model '%s' returned HTTP %s; trying next supported model.",
-                            model_name,
-                            res.status_code,
-                        )
-                        continue
-                    res.raise_for_status()
-                    data = res.json()
-                    used_model = model_name
-                    break
-                except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
-                    last_exc = net_exc
-                    if model_name != candidate_models[-1]:
-                        logger.warning(
-                            "Gemini model '%s' transient %s; trying next supported model.",
-                            model_name,
-                            type(net_exc).__name__,
-                        )
-                        continue
-                    raise
-                except httpx.HTTPStatusError as http_exc:
-                    last_exc = http_exc
-                    if http_exc.response.status_code == 404:
-                        _UNAVAILABLE_MODELS.add(model_name)
-                    if http_exc.response.status_code in {404, 429, 503} and model_name != candidate_models[-1]:
-                        continue
-                    raise
+                if res.status_code == 404:
+                    _UNAVAILABLE_MODELS.add(model_name)
+                if res.status_code in {404, 429, 503} and model_name != candidate_models[-1]:
+                    if res.status_code == 429:
+                        ra = res.headers.get("Retry-After")
+                        wait_s = min(1.0, float(ra)) if (ra and ra.isdigit()) else 0.4
+                        if deadline - _time.monotonic() > wait_s + 2.0:
+                            _time.sleep(wait_s)
+                    logger.warning(
+                        "Gemini model '%s' returned HTTP %s; trying next supported model.",
+                        model_name,
+                        res.status_code,
+                    )
+                    continue
+                res.raise_for_status()
+                data = res.json()
+                used_model = model_name
+                break
+            except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
+                last_exc = net_exc
+                if model_name != candidate_models[-1] and (deadline - _time.monotonic()) > 2.5:
+                    logger.warning(
+                        "Gemini model '%s' transient %s; trying next supported model.",
+                        model_name,
+                        type(net_exc).__name__,
+                    )
+                    continue
+                raise
+            except httpx.HTTPStatusError as http_exc:
+                last_exc = http_exc
+                if http_exc.response.status_code == 404:
+                    _UNAVAILABLE_MODELS.add(model_name)
+                if (
+                    http_exc.response.status_code in {404, 429, 503}
+                    and model_name != candidate_models[-1]
+                    and (deadline - _time.monotonic()) > 2.5
+                ):
+                    continue
+                raise
         if data is None:
             raise last_exc or RuntimeError("No compatible Gemini model responded.")
         candidates = data.get("candidates") or []

@@ -8,6 +8,39 @@ import '../constants/app_constants.dart';
 
 typedef IdTokenProvider = Future<String?> Function({bool forceRefresh});
 
+/// Lightweight cancellation token allowing UI screens (e.g., AI Chat) to abort
+/// in-flight HTTP requests and cold-start wake-up loops immediately.
+class ApiCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
+
+  bool get isCancelled => _cancelled;
+
+  void addListener(void Function() cb) {
+    if (_cancelled) {
+      cb();
+      return;
+    }
+    _listeners.add(cb);
+  }
+
+  void removeListener(void Function() cb) {
+    _listeners.remove(cb);
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final copy = List<void Function()>.from(_listeners);
+    _listeners.clear();
+    for (final cb in copy) {
+      try {
+        cb();
+      } catch (_) {}
+    }
+  }
+}
+
 class ApiException implements Exception {
   ApiException({required this.message, this.statusCode, this.code});
 
@@ -35,6 +68,7 @@ class ApiClient {
     IdTokenProvider? tokenProvider,
   }) : _storage = secureStorage,
        _client = httpClient ?? http.Client(),
+       _hasInjectedClient = httpClient != null,
        _tokenProvider = tokenProvider,
        _baseUrl = (baseUrl ?? AppConstants.defaultApiBaseUrl).replaceAll(
          RegExp(r'/+$'),
@@ -43,11 +77,15 @@ class ApiClient {
 
   final FlutterSecureStorage _storage;
   final http.Client _client;
+  final bool _hasInjectedClient;
   IdTokenProvider? _tokenProvider;
   String _baseUrl;
   final Map<String, Future<dynamic>> _inFlightGets = {};
+  Future<bool>? _inFlightWakeUp;
+  DateTime? _lastReadyAt;
 
   static const Duration _requestTimeout = Duration(seconds: 45);
+  static const Duration _tokenTimeout = Duration(seconds: 10);
   static const int _maxColdStartRetries = 2;
 
   String get currentBaseUrl => _baseUrl;
@@ -139,7 +177,17 @@ class ApiClient {
 
     String? token;
     if (_tokenProvider != null) {
-      token = await _tokenProvider!(forceRefresh: forceRefreshToken);
+      try {
+        token = await _tokenProvider!(
+          forceRefresh: forceRefreshToken,
+        ).timeout(_tokenTimeout);
+      } on TimeoutException {
+        throw ApiException(
+          code: 'auth_timeout',
+          message:
+              'Secure sign-in check timed out. Please check your internet connection and retry.',
+        );
+      }
     }
     if (token == null || token.isEmpty) {
       token = await _storage.read(key: AppConstants.keyAuthToken);
@@ -158,6 +206,107 @@ class ApiClient {
     final res = await get('/health');
     if (res is Map<String, dynamic>) return res;
     return {'status': 'ok'};
+  }
+
+  /// Ensures the cloud backend is awake with a single deduplicated, cancellable
+  /// readiness loop. Returns `true` immediately when warm (cached for 45s).
+  Future<bool> ensureServerReady({
+    ApiCancelToken? cancelToken,
+    Duration maxWait = const Duration(seconds: 70),
+    void Function(String stage)? onStage,
+  }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+    }
+    if (_lastReadyAt != null &&
+        DateTime.now().difference(_lastReadyAt!) <
+            const Duration(seconds: 45)) {
+      return true;
+    }
+    if (_inFlightWakeUp != null) {
+      onStage?.call('Connecting to the financial assistant...');
+      final ok = await _inFlightWakeUp!;
+      if (cancelToken?.isCancelled == true) {
+        throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+      }
+      return ok;
+    }
+
+    final completer = Completer<bool>();
+    _inFlightWakeUp = completer.future;
+    () async {
+      final deadline = DateTime.now().add(maxWait);
+      var attempt = 0;
+      try {
+        while (DateTime.now().isBefore(deadline)) {
+          if (cancelToken?.isCancelled == true) {
+            completer.complete(false);
+            return;
+          }
+          if (attempt == 0) {
+            onStage?.call('Connecting to the financial assistant...');
+          } else {
+            onStage?.call('Server is waking up — please wait a moment...');
+          }
+          attempt++;
+          final perAttempt = attempt == 1
+              ? const Duration(seconds: 8)
+              : const Duration(seconds: 12);
+          final uri = await _buildUri('/health');
+          final reqClient = _hasInjectedClient ? _client : http.Client();
+          void onCancel() {
+            if (!_hasInjectedClient) reqClient.close();
+          }
+
+          cancelToken?.addListener(onCancel);
+          try {
+            final res = await reqClient
+                .get(uri, headers: const {'Accept': 'application/json'})
+                .timeout(perAttempt);
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              _lastReadyAt = DateTime.now();
+              completer.complete(true);
+              return;
+            }
+          } catch (_) {
+            // Cold start (502/503/timeout) — continue bounded loop until deadline.
+          } finally {
+            cancelToken?.removeListener(onCancel);
+            if (!_hasInjectedClient) reqClient.close();
+          }
+          if (cancelToken?.isCancelled == true) {
+            completer.complete(false);
+            return;
+          }
+          final waitSec = (attempt * 2).clamp(2, 6);
+          await Future<void>.delayed(Duration(seconds: waitSec));
+        }
+        completer.complete(false);
+      } finally {
+        _inFlightWakeUp = null;
+      }
+    }();
+
+    final ready = await completer.future;
+    if (cancelToken?.isCancelled == true) {
+      throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+    }
+    return ready;
+  }
+
+  /// Checks/refreshes Firebase ID token within a strict timeout so UI can show
+  /// "Connecting securely..." only while authentication actually runs.
+  Future<void> ensureTokenReady() async {
+    if (_tokenProvider == null) return;
+    try {
+      await _tokenProvider!(forceRefresh: false).timeout(_tokenTimeout);
+    } on TimeoutException {
+      throw ApiException(
+        code: 'auth_timeout',
+        message:
+            'Secure sign-in check timed out. Please check your internet connection and retry.',
+      );
+    }
   }
 
   Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
@@ -232,20 +381,56 @@ class ApiClient {
     throw _connectionError();
   }
 
-  Future<dynamic> post(String path, {dynamic data}) async {
+  Future<dynamic> post(
+    String path, {
+    dynamic data,
+    ApiCancelToken? cancelToken,
+    Duration? timeout,
+  }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+    }
     final uri = await _buildUri(path);
     final body = data == null ? null : jsonEncode(data);
-    return _exec(
+    final effTimeout = timeout ?? _requestTimeout;
+    if (cancelToken != null && !_hasInjectedClient) {
+      final reqClient = http.Client();
+      void onCancel() => reqClient.close();
+      cancelToken.addListener(onCancel);
+      try {
+        final result = await _exec(
+          (forceRefresh) async => reqClient
+              .post(
+                uri,
+                headers: await _headers(forceRefreshToken: forceRefresh),
+                body: body,
+              )
+              .timeout(effTimeout),
+          allowRetry: false,
+          allowAuthRefresh: true,
+          cancelToken: cancelToken,
+        );
+        _lastReadyAt = DateTime.now();
+        return result;
+      } finally {
+        cancelToken.removeListener(onCancel);
+        reqClient.close();
+      }
+    }
+    final result = await _exec(
       (forceRefresh) async => _client
           .post(
             uri,
             headers: await _headers(forceRefreshToken: forceRefresh),
             body: body,
           )
-          .timeout(_requestTimeout),
+          .timeout(effTimeout),
       allowRetry: false,
       allowAuthRefresh: true,
+      cancelToken: cancelToken,
     );
+    _lastReadyAt = DateTime.now();
+    return result;
   }
 
   Future<List<int>> postBytes(String path, {dynamic data}) async {
@@ -407,13 +592,20 @@ class ApiClient {
     Future<http.Response> Function(bool forceRefresh) fn, {
     required bool allowRetry,
     required bool allowAuthRefresh,
+    ApiCancelToken? cancelToken,
   }) async {
     final maxRetries = allowRetry ? _maxColdStartRetries : 0;
     var didForceRefresh = false;
 
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      if (cancelToken?.isCancelled == true) {
+        throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+      }
       try {
         final res = await fn(didForceRefresh);
+        if (cancelToken?.isCancelled == true) {
+          throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+        }
         // Automatically refresh expired Firebase ID token once on HTTP 401.
         if (res.statusCode == 401 &&
             allowAuthRefresh &&
@@ -431,6 +623,9 @@ class ApiClient {
       } on ApiException {
         rethrow;
       } on TimeoutException {
+        if (cancelToken?.isCancelled == true) {
+          throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+        }
         if (allowRetry && attempt < 1) {
           await Future<void>.delayed(const Duration(seconds: 2));
           continue;
@@ -441,12 +636,18 @@ class ApiClient {
               'Request timed out. The cloud server may be waking up from sleep — please wait a few seconds and retry.',
         );
       } on SocketException {
+        if (cancelToken?.isCancelled == true) {
+          throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+        }
         if (attempt < maxRetries) {
           await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
           continue;
         }
         throw _connectionError();
       } on http.ClientException {
+        if (cancelToken?.isCancelled == true) {
+          throw ApiException(code: 'cancelled', message: 'Request cancelled.');
+        }
         if (attempt < maxRetries) {
           await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
           continue;

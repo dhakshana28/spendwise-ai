@@ -32,7 +32,10 @@ from app.purchase_planner.tax_estimation_engine import TaxConfig, tax_metadata
 from app.repositories.store import BaseStore, get_store
 from app.schemas.common import APIModel, MessageResponse
 from app.security.auth import AuthenticatedUser, get_current_user
-from app.services.ledger_service import compute_financial_snapshot
+from app.services.ledger_service import (
+    compute_financial_snapshot,
+    fetch_user_collections_parallel,
+)
 from app.utils.dates import utc_now_iso
 from app.utils.ids import new_id
 
@@ -117,11 +120,20 @@ class PurchasePlannerRequest(APIModel):
         return self
 
 
-def _build_inputs(payload: PurchasePlannerRequest, store: BaseStore, uid: str) -> SimulationInputs:
+def _build_inputs(
+    payload: PurchasePlannerRequest,
+    store: BaseStore,
+    uid: str,
+    *,
+    preloaded: dict[str, list[dict[str, Any]]] | None = None,
+    preloaded_profile: dict[str, Any] | None = None,
+) -> SimulationInputs:
     snap: dict[str, Any] = {}
     profile: dict[str, Any] = {}
     if payload.use_actual_user_data:
-        snap = compute_financial_snapshot(store, uid)
+        snap = compute_financial_snapshot(
+            store, uid, preloaded=preloaded, preloaded_profile=preloaded_profile
+        )
         profile = snap.get("profile_estimates") or {}
 
     if payload.available_capital is not None:
@@ -133,12 +145,14 @@ def _build_inputs(payload: PurchasePlannerRequest, store: BaseStore, uid: str) -
         total_sel = 0.0
         if payload.selected_account_ids is not None:
             wanted_acc = set(payload.selected_account_ids)
-            for acc in store.list_docs(uid, "financial_accounts"):
+            acc_src = preloaded["financial_accounts"] if preloaded is not None else store.list_docs(uid, "financial_accounts")
+            for acc in acc_src:
                 if acc.get("id") in wanted_acc and acc.get("status", "active") == "active":
                     total_sel += float(acc.get("current_balance_paise", 0)) / 100.0
         if payload.selected_asset_ids is not None:
             wanted_asset = set(payload.selected_asset_ids)
-            for asset in store.list_docs(uid, "assets"):
+            ast_src = preloaded["assets"] if preloaded is not None else store.list_docs(uid, "assets")
+            for asset in ast_src:
                 if asset.get("id") in wanted_asset and asset.get("is_liquid", True) and not asset.get("has_lock_in", False):
                     if "current_value_paise" in asset:
                         total_sel += float(int(asset.get("current_value_paise", 0))) / 100.0
@@ -269,17 +283,37 @@ async def optimise_purchase(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
-    inp = _build_inputs(payload, store, user.uid)
-    txns = store.list_docs(user.uid, "transactions") if payload.use_actual_user_data else []
+    preloaded: dict[str, list[dict[str, Any]]] | None = None
+    prof: dict[str, Any] | None = None
+    if payload.use_actual_user_data:
+        preloaded, prof = fetch_user_collections_parallel(
+            store,
+            user.uid,
+            [
+                "financial_accounts",
+                "assets",
+                "liabilities",
+                "transactions",
+                "financial_goals",
+                "budgets",
+                "calendar_events",
+                "calendar_reviews",
+            ],
+            include_profile=True,
+        )
+
+    inp = _build_inputs(payload, store, user.uid, preloaded=preloaded, preloaded_profile=prof)
+    txns = preloaded.get("transactions", []) if preloaded is not None else []
     fc = forecast_expenses(txns, horizon_months=3, profile_monthly_income=inp.monthly_income) if txns else None
 
     sts: dict[str, Any] | None = None
     cal: dict[str, Any] | None = None
     pr: dict[str, Any] | None = None
     budget_ess_floor = 0.0
+    ml_ess_applied = False
     integration_adjustments: list[str] = []
 
-    if payload.use_actual_user_data:
+    if payload.use_actual_user_data and preloaded is not None:
         from datetime import date as _d
 
         from app.financial_engine.intelligent_features import (
@@ -290,12 +324,11 @@ async def optimise_purchase(
         )
         from app.utils.dates import month_key as _mk
 
-        accs = store.list_docs(user.uid, "financial_accounts")
-        assets = store.list_docs(user.uid, "assets")
-        liabs = store.list_docs(user.uid, "liabilities")
-        goals = store.list_docs(user.uid, "financial_goals")
-        prof = store.get_doc(user.uid, "financial_profile", "main")
-        saved_budget = store.get_doc(user.uid, "budgets", "current")
+        accs = preloaded.get("financial_accounts", [])
+        assets = preloaded.get("assets", [])
+        liabs = preloaded.get("liabilities", [])
+        goals = preloaded.get("financial_goals", [])
+        saved_budget = next((b for b in preloaded.get("budgets", []) if b.get("id") == "current"), None)
 
         budget_ess_floor = compute_budget_essential_total(saved_budget)
         if payload.essential_expenses is None and budget_ess_floor > inp.essential_expenses:
@@ -304,6 +337,29 @@ async def optimise_purchase(
                 f"₹{budget_ess_floor:,.0f} (excluding EMIs & savings to avoid double-counting)."
             )
             inp.essential_expenses = budget_ess_floor
+
+        # Feed ML predicted monthly essential expenses into feasibility inputs when user did not override.
+        if (
+            payload.essential_expenses is None
+            and fc
+            and fc.get("status") == "ok"
+            and fc.get("forecasts")
+        ):
+            fc_next_exp = float(fc["forecasts"][0]["predicted_expenses"])
+            total_rec = inp.essential_expenses + inp.discretionary_expenses
+            ess_share = (
+                max(0.4, min(0.95, inp.essential_expenses / total_rec))
+                if total_rec > 0
+                else 0.70
+            )
+            ml_pred_ess = round(fc_next_exp * ess_share, 2)
+            if ml_pred_ess > inp.essential_expenses:
+                integration_adjustments.append(
+                    f"Raised essential expenses floor to ML-forecasted ₹{ml_pred_ess:,.0f}/mo "
+                    f"(from {fc.get('selected_model')} next-month prediction ₹{fc_next_exp:,.0f})."
+                )
+                inp.essential_expenses = ml_pred_ess
+                ml_ess_applied = True
 
         sts = compute_safe_to_spend(
             accounts=accs,
@@ -326,8 +382,8 @@ async def optimise_purchase(
             liabilities=liabs,
             assets=assets,
             goals=goals,
-            custom_events=store.list_docs(user.uid, "calendar_events"),
-            reviewed_events=store.list_docs(user.uid, "calendar_reviews"),
+            custom_events=preloaded.get("calendar_events", []),
+            reviewed_events=preloaded.get("calendar_reviews", []),
         )
         pr = analyze_portfolio_risk(assets=assets, accounts=accs)
 
@@ -448,6 +504,7 @@ async def optimise_purchase(
             "months_of_history": fc.get("months_of_history"),
             "next_month_predicted_expenses": fc["forecasts"][0]["predicted_expenses"],
             "expected_monthly_surplus": fc["forecasts"][0]["expected_monthly_surplus"],
+            "applied_to_feasibility": ml_ess_applied,
             "note": (
                 "ML prediction of future monthly expenses (separate from deterministic loan/investment formulas "
                 "and constraint-based optimisation)."

@@ -6,7 +6,11 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.ai_assistant.assistant import generate_assistant_reply, needs_financial_context
+from app.ai_assistant.assistant import (
+    classify_assistant_collections,
+    generate_assistant_reply,
+    needs_financial_context,
+)
 from app.config.india_financial_rules import get_rules_metadata
 from app.config.settings import Settings, get_settings
 from app.financial_engine.india_planning import (
@@ -68,7 +72,10 @@ from app.schemas.planning import (
     SWPRequest,
 )
 from app.security.auth import AuthenticatedUser, get_current_user
-from app.services.ledger_service import compute_financial_snapshot
+from app.services.ledger_service import (
+    compute_financial_snapshot,
+    fetch_user_collections_parallel,
+)
 from app.stress_testing.simulator import run_stress_test
 from app.utils.dates import parse_date_flexible, utc_now_iso
 from app.utils.ids import new_id
@@ -517,22 +524,43 @@ async def assistant_message(
     store: BaseStore = Depends(get_store),
     settings: Settings = Depends(get_settings),
 ):
-    user_settings = store.get_doc(user.uid, "settings", "main") or {}
-    consent = bool(payload.consent_confirmed or user_settings.get("ai_data_consent"))
+    # Skip `settings` read when the user already explicitly toggled consent for this message.
+    if payload.consent_confirmed or not payload.include_financial_context:
+        consent = bool(payload.consent_confirmed)
+    else:
+        user_settings = store.get_doc(user.uid, "settings", "main") or {}
+        consent = bool(user_settings.get("ai_data_consent"))
+
     wants_ctx = payload.include_financial_context and consent and needs_financial_context(payload.message)
-    snapshot = compute_financial_snapshot(store, user.uid) if wants_ctx else {}
-    accounts = store.list_docs(user.uid, "financial_accounts") if wants_ctx else None
-    assets = store.list_docs(user.uid, "assets") if wants_ctx else None
-    liabilities = store.list_docs(user.uid, "liabilities") if wants_ctx else None
-    transactions = store.list_docs(user.uid, "transactions") if wants_ctx else None
-    goals = store.list_docs(user.uid, "financial_goals") if wants_ctx else None
-    saved_budget = store.get_doc(user.uid, "budgets", "current") if wants_ctx else None
-    custom_events = store.list_docs(user.uid, "calendar_events") if wants_ctx else None
-    reviewed_events = store.list_docs(user.uid, "calendar_reviews") if wants_ctx else None
-    profile_doc = store.get_doc(user.uid, "financial_profile", "main") if wants_ctx else None
+    snapshot: dict = {}
+    accounts = assets = liabilities = transactions = goals = custom_events = reviewed_events = None
+    saved_budget = profile_doc = None
+
+    if wants_ctx:
+        needed_cols, need_budget = classify_assistant_collections(payload.message)
+        cols, profile_doc = fetch_user_collections_parallel(
+            store, user.uid, needed_cols, include_profile=True
+        )
+        accounts = cols.get("financial_accounts")
+        assets = cols.get("assets")
+        liabilities = cols.get("liabilities")
+        transactions = cols.get("transactions")
+        goals = cols.get("financial_goals")
+        custom_events = cols.get("calendar_events")
+        reviewed_events = cols.get("calendar_reviews")
+        if need_budget:
+            saved_budget = store.get_doc(user.uid, "budgets", "current")
+        # Reuse preloaded collections so zero Firestore collections are read twice.
+        snapshot = compute_financial_snapshot(
+            store, user.uid, preloaded=cols, preloaded_profile=profile_doc
+        )
 
     conv_id = payload.conversation_id or new_id("conv")
-    existing = store.get_doc(user.uid, "ai_conversations", conv_id) or {"id": conv_id, "messages": []}
+    existing = (
+        (store.get_doc(user.uid, "ai_conversations", conv_id) or {"id": conv_id, "messages": []})
+        if payload.conversation_id
+        else {"id": conv_id, "messages": []}
+    )
     history = list(existing.get("messages") or [])
 
     reply_data = generate_assistant_reply(

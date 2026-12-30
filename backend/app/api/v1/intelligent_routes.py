@@ -23,6 +23,7 @@ from app.financial_engine.intelligent_features import (
 from app.repositories.store import BaseStore, get_store
 from app.schemas.common import APIModel, MessageResponse
 from app.security.auth import AuthenticatedUser, get_current_user
+from app.services.ledger_service import fetch_user_collections_parallel
 from app.utils.dates import month_key
 from app.utils.ids import new_id
 
@@ -80,13 +81,20 @@ async def get_safe_to_spend(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
+    cols, prof = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["financial_accounts", "transactions", "liabilities", "financial_goals", "budgets"],
+        include_profile=True,
+    )
+    saved_budget = next((b for b in cols.get("budgets", []) if b.get("id") == "current"), None)
     return compute_safe_to_spend(
-        accounts=store.list_docs(user.uid, "financial_accounts"),
-        transactions=store.list_docs(user.uid, "transactions"),
-        liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "financial_goals"),
-        profile=store.get_doc(user.uid, "financial_profile", "main"),
-        saved_budget=store.get_doc(user.uid, "budgets", "current"),
+        accounts=cols["financial_accounts"],
+        transactions=cols["transactions"],
+        liabilities=cols["liabilities"],
+        goals=cols["financial_goals"],
+        profile=prof,
+        saved_budget=saved_budget,
     )
 
 
@@ -96,13 +104,20 @@ async def calculate_safe_to_spend(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
+    cols, prof = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["financial_accounts", "transactions", "liabilities", "financial_goals", "budgets"],
+        include_profile=True,
+    )
+    saved_budget = next((b for b in cols.get("budgets", []) if b.get("id") == "current"), None)
     return compute_safe_to_spend(
-        accounts=store.list_docs(user.uid, "financial_accounts"),
-        transactions=store.list_docs(user.uid, "transactions"),
-        liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "financial_goals"),
-        profile=store.get_doc(user.uid, "financial_profile", "main"),
-        saved_budget=store.get_doc(user.uid, "budgets", "current"),
+        accounts=cols["financial_accounts"],
+        transactions=cols["transactions"],
+        liabilities=cols["liabilities"],
+        goals=cols["financial_goals"],
+        profile=prof,
+        saved_budget=saved_budget,
         **payload.model_dump(),
     )
 
@@ -113,12 +128,19 @@ async def get_current_budget(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
+    cols, prof = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["transactions", "liabilities", "financial_goals", "budgets"],
+        include_profile=True,
+    )
+    saved_budget = next((b for b in cols.get("budgets", []) if b.get("id") == "current"), None)
     return evaluate_budget_plan(
-        saved_budget=store.get_doc(user.uid, "budgets", "current"),
-        transactions=store.list_docs(user.uid, "transactions"),
-        liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "financial_goals"),
-        profile=store.get_doc(user.uid, "financial_profile", "main"),
+        saved_budget=saved_budget,
+        transactions=cols["transactions"],
+        liabilities=cols["liabilities"],
+        goals=cols["financial_goals"],
+        profile=prof,
     )
 
 
@@ -127,11 +149,17 @@ async def propose_budget(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
+    cols, prof = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["transactions", "liabilities", "financial_goals"],
+        include_profile=True,
+    )
     return generate_budget_proposal(
-        transactions=store.list_docs(user.uid, "transactions"),
-        liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "financial_goals"),
-        profile=store.get_doc(user.uid, "financial_profile", "main"),
+        transactions=cols["transactions"],
+        liabilities=cols["liabilities"],
+        goals=cols["financial_goals"],
+        profile=prof,
     )
 
 
@@ -146,12 +174,18 @@ async def save_current_budget(
         "categories": [c.model_dump() for c in payload.categories],
     }
     store.set_doc(user.uid, "budgets", "current", clean)
+    cols, prof = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["transactions", "liabilities", "financial_goals"],
+        include_profile=True,
+    )
     return evaluate_budget_plan(
         saved_budget=clean,
-        transactions=store.list_docs(user.uid, "transactions"),
-        liabilities=store.list_docs(user.uid, "liabilities"),
-        goals=store.list_docs(user.uid, "financial_goals"),
-        profile=store.get_doc(user.uid, "financial_profile", "main"),
+        transactions=cols["transactions"],
+        liabilities=cols["liabilities"],
+        goals=cols["financial_goals"],
+        profile=prof,
     )
 
 
@@ -163,15 +197,28 @@ async def get_financial_calendar(
     store: BaseStore = Depends(get_store),
 ):
     target_month = month or month_key(date.today())
+    cols, _ = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        [
+            "financial_accounts",
+            "transactions",
+            "liabilities",
+            "assets",
+            "financial_goals",
+            "calendar_events",
+            "calendar_reviews",
+        ],
+    )
     return build_financial_calendar(
         month_str=target_month,
-        accounts=store.list_docs(user.uid, "financial_accounts"),
-        transactions=store.list_docs(user.uid, "transactions"),
-        liabilities=store.list_docs(user.uid, "liabilities"),
-        assets=store.list_docs(user.uid, "assets"),
-        goals=store.list_docs(user.uid, "financial_goals"),
-        custom_events=store.list_docs(user.uid, "calendar_events"),
-        reviewed_events=store.list_docs(user.uid, "calendar_reviews"),
+        accounts=cols["financial_accounts"],
+        transactions=cols["transactions"],
+        liabilities=cols["liabilities"],
+        assets=cols["assets"],
+        goals=cols["financial_goals"],
+        custom_events=cols["calendar_events"],
+        reviewed_events=cols["calendar_reviews"],
     )
 
 
@@ -228,9 +275,10 @@ async def get_portfolio_risk(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
+    cols, _ = fetch_user_collections_parallel(store, user.uid, ["assets", "financial_accounts"])
     return analyze_portfolio_risk(
-        assets=store.list_docs(user.uid, "assets"),
-        accounts=store.list_docs(user.uid, "financial_accounts"),
+        assets=cols["assets"],
+        accounts=cols["financial_accounts"],
     )
 
 
@@ -240,8 +288,9 @@ async def simulate_portfolio_risk(
     user: AuthenticatedUser = Depends(get_current_user),
     store: BaseStore = Depends(get_store),
 ):
+    cols, _ = fetch_user_collections_parallel(store, user.uid, ["assets", "financial_accounts"])
     return analyze_portfolio_risk(
-        assets=store.list_docs(user.uid, "assets"),
-        accounts=store.list_docs(user.uid, "financial_accounts"),
+        assets=cols["assets"],
+        accounts=cols["financial_accounts"],
         **payload.model_dump(),
     )

@@ -231,5 +231,11 @@
   "prWithdrawal": "Unexpected withdrawal (INR)",
   "prStressedValue": "Stressed Portfolio Value",
   "prImpactLabel": "Impact",
-  "prReal1y": "1-yr real value"
+  "prReal1y": "1-yr real value",
+  "manageMonthlySpendGoal": "I want to manage my monthly spending",
+  "manageMonthlySpendSub": "Set category limits, track progress & spot predicted overspending early",
+  "safeToSpendGoal": "How much can I safely spend today?",
+  "safeToSpendGoalSub": "Calculate daily, weekly & until-payday capacity protecting bills and savings",
+  "understandRiskGoal": "I want to understand financial risks",
+  "understandRiskSub": "Check diversification, concentration, liquidity & market-drop impact on your investments"
 }

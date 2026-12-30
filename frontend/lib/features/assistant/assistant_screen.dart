@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -5,6 +7,7 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../intelligent/intelligent_screens.dart';
 import '../planner/planner_hub_screen.dart';
 import '../planner/smart_purchase_planner_screen.dart';
 
@@ -26,9 +29,11 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   String? _conversationId;
   bool _shareContext = true;
   bool _sending = false;
-  String _sendingStatus = 'Analysing your question...';
+  String _sendingStatus = 'Connecting securely...';
   bool _initialPromptSent = false;
   int _reqSeq = 0;
+  ApiCancelToken? _cancelToken;
+  Timer? _stageTimer;
 
   static const int _maxMessageLength = 2000;
 
@@ -73,6 +78,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     final switched = _lastUid != null;
     _lastUid = uid;
     _reqSeq++; // Invalidates any in-flight AI reply belonging to the previous user.
+    _stageTimer?.cancel();
+    _cancelToken?.cancel();
+    _cancelToken = null;
     if (switched && !fromInit) {
       setState(() {
         _messages.clear();
@@ -85,6 +93,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
 
   @override
   void dispose() {
+    _stageTimer?.cancel();
+    _cancelToken?.cancel();
     _auth?.removeListener(_onAuthChanged);
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
@@ -112,6 +122,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     );
     if (!ok || !mounted) return;
     _reqSeq++;
+    _stageTimer?.cancel();
+    _cancelToken?.cancel();
+    _cancelToken = null;
     setState(() {
       _messages.clear();
       _conversationId = null;
@@ -119,29 +132,70 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     });
   }
 
-  void _openSuggestedPlanner(String label) {
+  void _cancelActiveRequest() {
+    final lastUserText = _messages.reversed
+        .firstWhere(
+          (m) => m['role'] == 'user',
+          orElse: () => const <String, dynamic>{},
+        )['text']
+        ?.toString();
+    _reqSeq++;
+    _stageTimer?.cancel();
+    _cancelToken?.cancel();
+    _cancelToken = null;
+    setState(() {
+      _sending = false;
+      if (lastUserText != null && lastUserText.isNotEmpty) {
+        _messages.add({
+          'role': 'assistant',
+          'text': 'Request cancelled. You can retry anytime.',
+          'mode': 'unavailable',
+          'isError': true,
+          'retryPrompt': lastUserText,
+        });
+      }
+    });
+    _scrollToBottom();
+  }
+
+  Widget? _suggestedDest(String label) {
     final low = label.toLowerCase();
-    Widget? dest;
     if (low.contains('smart purchase')) {
-      dest = const SmartPurchasePlannerScreen();
-    } else if (low.contains('investment')) {
-      dest = const InvestmentCalculatorsScreen();
-    } else if (low.contains('loan planner') || low.contains('credit card')) {
-      dest = const LoanPlannerScreen();
-    } else if (low.contains('goal') ||
+      return const SmartPurchasePlannerScreen();
+    }
+    if (low.contains('safe-to-spend')) return const SafeToSpendScreen();
+    if (low.contains('budget')) return const BudgetPlannerScreen();
+    if (low.contains('calendar')) return const FinancialCalendarScreen();
+    if (low.contains('portfolio risk')) return const PortfolioRiskScreen();
+    if (low.contains('investment')) return const InvestmentCalculatorsScreen();
+    if (low.contains('loan planner') || low.contains('credit card')) {
+      return const LoanPlannerScreen();
+    }
+    if (low.contains('goal') ||
         low.contains('retirement') ||
         low.contains('child')) {
-      dest = const GoalsScreen();
+      return const GoalsScreen();
     }
+    return null;
+  }
+
+  void _openSuggestedPlanner(String label) {
+    final dest = _suggestedDest(label);
     if (dest != null) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => dest!));
+      Navigator.push(context, MaterialPageRoute(builder: (_) => dest));
     }
   }
 
   String _friendlyError(Object e) {
     if (e is ApiException) {
+      if (e.code == 'cancelled') {
+        return 'Request cancelled. You can retry anytime.';
+      }
       if (e.code == 'cold_start' || e.code == 'timeout') {
-        return 'The server is starting. This may take a little longer.';
+        return 'The cloud server is taking longer than expected to wake up. Please retry in a moment.';
+      }
+      if (e.code == 'auth_timeout') {
+        return 'Secure sign-in check timed out. Check your internet connection and retry.';
       }
       if (e.code == 'network_error') {
         return 'Please check your internet connection and retry.';
@@ -173,6 +227,11 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     final seq = ++_reqSeq;
     final activeUid = _lastUid;
     final api = context.read<AuthController>().api;
+    final token = ApiCancelToken();
+    _stageTimer?.cancel();
+    _cancelToken?.cancel();
+    _cancelToken = token;
+
     if (!isRetry) {
       _inputCtrl.clear();
     }
@@ -185,12 +244,63 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         _messages.add({'role': 'user', 'text': text});
       }
       _sending = true;
-      _sendingStatus = 'Connecting to the server...';
+      _sendingStatus = 'Connecting securely...';
     });
     _scrollToBottom();
 
     try {
+      // Stage 1: Verify Firebase ID token readiness (bounded 10s).
+      await api.ensureTokenReady();
+      if (!mounted ||
+          seq != _reqSeq ||
+          _lastUid != activeUid ||
+          token.isCancelled) {
+        return;
+      }
+
+      // Stage 2: Ensure cloud backend is awake (deduplicated bounded /health check).
+      setState(
+        () => _sendingStatus = 'Connecting to the financial assistant...',
+      );
+      final ready = await api.ensureServerReady(
+        cancelToken: token,
+        onStage: (stage) {
+          if (mounted &&
+              seq == _reqSeq &&
+              _lastUid == activeUid &&
+              !token.isCancelled) {
+            setState(() => _sendingStatus = stage);
+          }
+        },
+      );
+      if (!ready) {
+        throw ApiException(
+          code: 'cold_start',
+          message: 'Server is still starting up.',
+        );
+      }
+      if (!mounted ||
+          seq != _reqSeq ||
+          _lastUid != activeUid ||
+          token.isCancelled) {
+        return;
+      }
+
+      // Stage 3: Execute question analysis + backend calculation / Gemini call.
       setState(() => _sendingStatus = 'Analysing your question...');
+      // Stage 4: Only show explanation stage if backend is genuinely still processing.
+      _stageTimer = Timer(const Duration(milliseconds: 2800), () {
+        if (mounted &&
+            seq == _reqSeq &&
+            _lastUid == activeUid &&
+            !token.isCancelled &&
+            _sending) {
+          setState(
+            () => _sendingStatus = 'Preparing your financial explanation...',
+          );
+        }
+      });
+
       final res =
           await api.post(
                 '/assistant/message',
@@ -200,10 +310,18 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   'include_financial_context': _shareContext,
                   'consent_confirmed': _shareContext,
                 },
+                cancelToken: token,
+                timeout: const Duration(seconds: 34),
               )
               as Map<String, dynamic>;
-      // Drop stale response if user logged out, switched accounts, or cleared chat.
-      if (!mounted || seq != _reqSeq || _lastUid != activeUid) return;
+      _stageTimer?.cancel();
+      // Drop stale response if user logged out, switched accounts, cancelled, or cleared chat.
+      if (!mounted ||
+          seq != _reqSeq ||
+          _lastUid != activeUid ||
+          token.isCancelled) {
+        return;
+      }
       _conversationId = res['conversation_id']?.toString();
       setState(() {
         _messages.add({
@@ -216,7 +334,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       });
       _scrollToBottom();
     } catch (e) {
+      _stageTimer?.cancel();
       if (!mounted || seq != _reqSeq || _lastUid != activeUid) return;
+      if (e is ApiException && e.code == 'cancelled') return;
       setState(() {
         _messages.add({
           'role': 'assistant',
@@ -228,6 +348,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       });
       _scrollToBottom();
     } finally {
+      _stageTimer?.cancel();
+      if (identical(_cancelToken, token)) _cancelToken = null;
       if (mounted && seq == _reqSeq && _lastUid == activeUid) {
         setState(() => _sending = false);
       }
@@ -361,9 +483,27 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 10),
-                                Text(
-                                  _sendingStatus,
-                                  style: const TextStyle(fontSize: 12.5),
+                                Flexible(
+                                  child: Text(
+                                    _sendingStatus,
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Semantics(
+                                  button: true,
+                                  label: 'Cancel AI request',
+                                  child: TextButton(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      minimumSize: const Size(48, 36),
+                                    ),
+                                    onPressed: _cancelActiveRequest,
+                                    child: const Text('Cancel'),
+                                  ),
                                 ),
                               ],
                             ),
@@ -533,9 +673,10 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                       },
                                     ),
                                     if (m['suggested_screen'] != null &&
-                                        !m['suggested_screen']
-                                            .toString()
-                                            .startsWith('Accounts'))
+                                        _suggestedDest(
+                                              m['suggested_screen'].toString(),
+                                            ) !=
+                                            null)
                                       ActionChip(
                                         visualDensity: VisualDensity.compact,
                                         label: Text(
@@ -593,18 +734,18 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: _sending ? null : _send,
-                    icon: _sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.send_rounded),
+                  Semantics(
+                    button: true,
+                    label: _sending ? 'Stop AI request' : 'Send message',
+                    child: IconButton.filled(
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: _sending ? _cancelActiveRequest : _send,
+                      icon: _sending
+                          ? const Icon(Icons.stop_rounded)
+                          : const Icon(Icons.send_rounded),
+                    ),
                   ),
                 ],
               ),

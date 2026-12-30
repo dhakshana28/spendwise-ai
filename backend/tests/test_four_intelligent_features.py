@@ -447,3 +447,86 @@ def test_calendar_event_update_reschedule_and_cross_user_isolation(client: TestC
     # Owner delete succeeds
     assert client.delete(f"/api/v1/calendar/events/{ev_id}", headers=u1).status_code == 200
 
+
+def test_assistant_intent_routing_and_ml_forecast_in_purchase_optimiser(client: TestClient):
+    from app.ai_assistant.assistant import (
+        classify_assistant_collections,
+        needs_financial_context,
+    )
+
+    # Pure concept queries skip Firestore reads completely
+    assert needs_financial_context("Hi") is False
+    assert needs_financial_context("What is SIP?") is False
+    assert needs_financial_context("Explain FD and RD") is False
+    assert needs_financial_context("Explain SIP in simple English.") is False
+    # Personal & Tanglish queries load ONLY relevant collections
+    assert needs_financial_context("How much money can I safely spend this month?") is True
+    assert needs_financial_context("Enaku 10 lakh iruku. Car loan epdi plan panradhu?") is True
+    assert needs_financial_context("Explain my retirement calculation in Tamil.") is True
+
+    p_cols, p_budget = classify_assistant_collections("Explain my portfolio risk")
+    assert set(p_cols) == {"financial_accounts", "assets"}
+    assert p_budget is False
+
+    b_cols, b_budget = classify_assistant_collections("Am I overspending my budget?")
+    assert b_budget is True
+    assert "calendar_events" not in b_cols
+
+    # ML expense forecast genuinely influences Smart Purchase optimiser feasibility
+    u = {"Authorization": "Bearer dev:u_ml_opt"}
+    acc_id = client.post(
+        "/api/v1/accounts",
+        headers=u,
+        json={"bank_name": "HDFC", "nickname": "Main", "opening_balance": 500000},
+    ).json()["id"]
+    client.post(
+        "/api/v1/financial-profile",
+        headers=u,
+        json={
+            "monthly_take_home_salary": 95000,
+            "monthly_living_expenses_estimate": 20000,
+            "preferred_emergency_months": 6,
+        },
+    )
+    # Seed 8 distinct historical months of realistic essential expenses (~₹48k–₹56k/mo)
+    for idx, (yr, mo, amt) in enumerate([
+        (2026, 3, 46000),
+        (2026, 4, 48000),
+        (2026, 5, 50000),
+        (2026, 6, 49500),
+        (2026, 7, 52000),
+        (2026, 8, 53500),
+        (2026, 9, 55000),
+        (2026, 10, 56000),
+    ]):
+        client.post(
+            "/api/v1/transactions",
+            headers=u,
+            json={
+                "account_id": acc_id,
+                "transaction_type": "expense",
+                "category": "Rent" if idx % 2 == 0 else "Food",
+                "is_essential": True,
+                "description": f"Living {mo}",
+                "amount": amt,
+                "transaction_date": f"{yr}-{mo:02d}-10",
+            },
+        )
+    r = client.post(
+        "/api/v1/planner/purchase/optimise",
+        headers=u,
+        json={
+            "purchase_purpose": "car",
+            "purchase_price": 900000,
+            "use_actual_user_data": True,
+            "horizon_months": 60,
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    ml_ctx = body["ml_expense_forecast_context"]
+    assert ml_ctx["source"] == "ml_expense_forecast"
+    assert ml_ctx["applied_to_feasibility"] is True
+    assert any("ML-forecasted" in msg for msg in body["integrated_context"]["integration_adjustments"])
+
+

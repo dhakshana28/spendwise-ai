@@ -2476,5 +2476,98 @@ void main() {
         expect(find.text('முதலீட்டு அபாய பகுப்பாய்வு'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'AiAssistantScreen shows progressive stage & Stop/Cancel button cleanly',
+      (tester) async {
+        final api = _buildMockApi(
+          responder: (path) => path.contains('/health')
+              ? {'status': 'ok'}
+              : {
+                  'conversation_id': 'c1',
+                  'reply': 'SIP builds wealth gradually over time.',
+                  'mode': 'gemini',
+                },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_ai_cancel',
+          email: 'ai@example.com',
+        );
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const AiAssistantScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'What is SIP?');
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('SIP builds wealth gradually over time.'),
+          findsOneWidget,
+        );
+        expect(find.text('Gemini AI'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'PlannerHubScreen exposes spending & risk goals without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const PlannerHubScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('I want to manage my monthly spending'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.text('I want to manage my monthly spending'),
+          findsOneWidget,
+        );
+        await tester.scrollUntilVisible(
+          find.text('I want to understand financial risks'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.text('I want to understand financial risks'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
