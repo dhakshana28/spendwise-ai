@@ -992,10 +992,35 @@ def _deterministic_fallback(question: str, facts: dict[str, Any], include_contex
     )
 
 
+def _clean_secret(val: str | None) -> str:
+    """Strip accidental whitespace or wrapping quotes pasted in cloud dashboards."""
+    return (val or "").strip().strip('"').strip("'")
+
+
+def _extract_gemini_error_tag(res: Any) -> str:
+    """Extract a safe, secret-free error tag from a Gemini HTTP error response."""
+    status = getattr(res, "status_code", None)
+    try:
+        err = res.json().get("error") or {}
+        err_status = str(err.get("status") or "").strip()
+        details = err.get("details") or []
+        reason = ""
+        if isinstance(details, list):
+            for d in details:
+                if isinstance(d, dict) and d.get("reason"):
+                    reason = str(d["reason"]).strip()
+                    break
+        tag = reason or err_status
+        return f"HTTP_{status}:{tag}" if tag else f"HTTP_{status}"
+    except Exception:
+        return f"HTTP_{status}"
+
+
 def check_gemini_connectivity(settings: Settings) -> dict[str, Any]:
     """Safely probe Gemini API from the running server without ever exposing secrets."""
-    cfg_model = (settings.gemini_model or "").strip()
-    if not settings.gemini_api_key:
+    cfg_model = _clean_secret(settings.gemini_model)
+    api_key = _clean_secret(settings.gemini_api_key)
+    if not api_key:
         return {
             "gemini_configured": False,
             "configured_model": cfg_model or None,
@@ -1016,7 +1041,7 @@ def check_gemini_connectivity(settings: Settings) -> dict[str, Any]:
 
     import httpx
 
-    headers = {"x-goog-api-key": settings.gemini_api_key}
+    headers = {"x-goog-api-key": api_key}
     body = {
         "contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}],
         "generationConfig": {"maxOutputTokens": 8, "temperature": 0.0},
@@ -1043,12 +1068,11 @@ def check_gemini_connectivity(settings: Settings) -> dict[str, Any]:
                     "latency_ms": ms,
                     "error_detail": None,
                 }
+            last_err = f"{_extract_gemini_error_tag(r)}:{model_name}"
             if r.status_code == 404:
                 _UNAVAILABLE_MODELS.add(model_name)
-                last_err = f"model_404:{model_name}"
                 continue
-            last_err = f"http_{r.status_code}:{model_name}"
-            if r.status_code in {401, 403}:
+            if r.status_code in {400, 401, 403}:
                 break
         except Exception as exc:
             last_err = f"{type(exc).__name__}:{model_name}"
@@ -1111,7 +1135,9 @@ def generate_assistant_reply(
     )
 
     t_start = time.perf_counter()
-    if not settings.gemini_api_key:
+    api_key = _clean_secret(settings.gemini_api_key)
+    cfg_model = _clean_secret(settings.gemini_model)
+    if not api_key:
         reply = _deterministic_fallback(clean_question, facts, use_context)
         return {
             "reply": reply,
@@ -1165,7 +1191,7 @@ def generate_assistant_reply(
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
         candidate_models: list[str] = []
-        for m in (settings.gemini_model, *_VERIFIED_FALLBACK_MODELS):
+        for m in (cfg_model, *_VERIFIED_FALLBACK_MODELS):
             if m and m not in candidate_models and m not in _UNAVAILABLE_MODELS:
                 candidate_models.append(m)
         if not candidate_models:
@@ -1176,7 +1202,7 @@ def generate_assistant_reply(
             "contents": contents,
             "generationConfig": {"temperature": 0.25, "maxOutputTokens": 700},
         }
-        headers = {"x-goog-api-key": settings.gemini_api_key}
+        headers = {"x-goog-api-key": api_key}
         data: dict[str, Any] | None = None
         used_model = candidate_models[0]
         last_exc: Exception | None = None
@@ -1264,7 +1290,7 @@ def generate_assistant_reply(
         status_code = None
         if hasattr(exc, "response") and getattr(exc, "response", None) is not None:
             status_code = int(exc.response.status_code)
-            detail = f"HTTP_{status_code}"
+            detail = _extract_gemini_error_tag(exc.response)
         logger.warning(
             "Gemini FAIL latency_ms=%d detail=%s; returning question-specific fallback.",
             latency_ms,
@@ -1273,9 +1299,12 @@ def generate_assistant_reply(
         if status_code == 429:
             err_code = "rate_limit"
             warn = "AI service is currently busy (rate limit). Showing verified calculation guidance."
-        elif status_code in {401, 403}:
+        elif status_code in {401, 403} or "API_KEY_INVALID" in detail:
             err_code = "auth_error"
-            warn = "AI provider authentication failed on server. Showing verified calculation guidance."
+            warn = "AI API key could not be verified on the server. Showing verified guidance."
+        elif status_code == 400:
+            err_code = "bad_request"
+            warn = f"AI request was rejected ({detail}). Showing verified guidance."
         elif status_code == 404:
             err_code = "model_unavailable"
             warn = "Configured AI model is unavailable. Showing verified calculation guidance."

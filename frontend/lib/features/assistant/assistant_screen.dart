@@ -366,7 +366,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AI Financial Assistant'),
+        title: const Text('AI Assistant'),
         actions: [
           if (_messages.isNotEmpty)
             IconButton(
