@@ -458,6 +458,146 @@ async def generate_pdf_report(
     )
 
 
+@router.get("/reports/statement-pdf", tags=["Reports"])
+async def generate_styled_statement_pdf(
+    account_id: str | None = Query(default=None),
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    user: AuthenticatedUser = Depends(get_current_user),
+    store: BaseStore = Depends(get_store),
+):
+    """Export complete chronological styled Transaction Statement PDF (no pagination cap!)."""
+    from decimal import Decimal
+
+    from fastapi import HTTPException
+
+    from app.document_processing.positional_parser import Transaction as StmtTxn
+    from app.document_processing.statement_report import export_statement
+
+    cols, profile_doc = fetch_user_collections_parallel(
+        store,
+        user.uid,
+        ["financial_accounts", "transactions"],
+        include_profile=True,
+    )
+    all_accounts = [a for a in cols["financial_accounts"] if a.get("status", "active") == "active"]
+    if account_id:
+        selected_accounts = [a for a in all_accounts if a.get("id") == account_id]
+        if not selected_accounts:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        raw_txns = [t for t in cols["transactions"] if t.get("account_id") == account_id]
+        acc = selected_accounts[0]
+        raw_num = str(acc.get("masked_account_number") or acc.get("account_number") or "").strip()
+        if len(raw_num) > 4:
+            masked_acc = f"{acc.get('bank_name') or 'Account'} ••{raw_num[-4:]}"
+        else:
+            masked_acc = f"{acc.get('bank_name') or 'Account'} ({acc.get('nickname') or 'Main'})"
+    else:
+        selected_accounts = all_accounts
+        raw_txns = list(cols["transactions"])
+        masked_acc = f"Consolidated ({len(selected_accounts)} account(s))"
+
+    # Stable chronological sort (date, created_at, id) across ALL records (zero cap!).
+    raw_txns.sort(
+        key=lambda t: (
+            str(t.get("transaction_date", "")),
+            str(t.get("created_at", "")),
+            str(t.get("id", "")),
+        )
+    )
+    if not raw_txns:
+        raise HTTPException(status_code=400, detail="No transactions recorded to export.")
+
+    p_start = start_date or str(raw_txns[0].get("transaction_date", ""))[:10]
+    p_end = end_date or str(raw_txns[-1].get("transaction_date", ""))[:10]
+    if p_start > p_end:
+        raise HTTPException(status_code=422, detail="start_date cannot be after end_date.")
+
+    # Compute exact opening balance from account opening balances + ALL movements strictly before start_date.
+    base_opening_paise = sum(int(a.get("opening_balance_paise", 0)) for a in selected_accounts)
+    prior_delta_paise = 0
+    in_period: list[dict] = []
+    for t in raw_txns:
+        td = str(t.get("transaction_date", ""))[:10]
+        amt_p = int(t.get("amount_paise", 0))
+        direction = str(t.get("direction", "debit"))
+        signed_p = amt_p if direction == "credit" else -amt_p
+        if td < p_start:
+            prior_delta_paise += signed_p
+        elif td <= p_end:
+            in_period.append(t)
+
+    if not in_period:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No transactions found between {p_start} and {p_end}.",
+        )
+
+    opening_dec = (Decimal(base_opening_paise + prior_delta_paise) / Decimal(100)).quantize(Decimal("0.01"))
+    running = opening_dec
+    stmt_rows: list[StmtTxn] = []
+    for t in in_period:
+        amt_dec = (Decimal(int(t.get("amount_paise", 0))) / Decimal(100)).quantize(Decimal("0.01"))
+        if amt_dec <= Decimal("0.00"):
+            continue
+        is_cr = str(t.get("direction", "debit")) == "credit"
+        credit_d = amt_dec if is_cr else Decimal("0.00")
+        debit_d = Decimal("0.00") if is_cr else amt_dec
+        running += credit_d - debit_d
+        stmt_rows.append(
+            StmtTxn(
+                date=str(t.get("transaction_date", ""))[:10],
+                description=str(t.get("description") or t.get("category") or "Transaction")[:280],
+                reference=str(t.get("reference") or "")[:60],
+                debit=debit_d,
+                credit=credit_d,
+                balance=running,
+                page=1,
+            )
+        )
+
+    holder_name = str(
+        (profile_doc or {}).get("full_name") or (user.email or "Account Holder").split("@")[0]
+    )
+    meta = export_statement(
+        None,
+        stmt_rows,
+        opening_dec,
+        name=holder_name,
+        masked_account=masked_acc,
+        period_start=p_start,
+        period_end=p_end,
+        synthetic=False,
+    )
+    pdf_bytes = meta["pdf_bytes"]
+    report_id = new_id("rep")
+    store.set_doc(
+        user.uid,
+        "reports",
+        report_id,
+        {
+            "id": report_id,
+            "report_type": "transaction_statement",
+            "period": f"{p_start}_to_{p_end}",
+            "row_count": meta["transactions"],
+            "byte_size": len(pdf_bytes),
+        },
+    )
+    fname = f"SpendWise_Statement_{p_start}_to_{p_end}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "X-Export-Row-Count": str(meta["transactions"]),
+            "X-Export-Date-Range": f"{p_start}..{p_end}",
+            "X-Export-Pages": str(meta["pages"]),
+            "X-Export-Opening": str(meta["opening"]),
+            "X-Export-Closing": str(meta["closing"]),
+        },
+    )
+
+
 @router.get("/reports", tags=["Reports"])
 async def list_reports(
     user: AuthenticatedUser = Depends(get_current_user),

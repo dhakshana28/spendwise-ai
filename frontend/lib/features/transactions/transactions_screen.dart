@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/network/api_client.dart';
 import '../../core/services/on_device_ocr_service.dart';
@@ -22,44 +27,69 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   List<Map<String, dynamic>> _accounts = [];
   String _search = '';
   String? _typeFilter;
+  int _page = 1;
+  int _total = 0;
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _exportingPdf = false;
   String? _error;
+
+  static const int _pageSize = 50;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _load(reset: true);
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool reset = true}) async {
+    final targetPage = reset ? 1 : _page + 1;
     setState(() {
-      _loading = true;
-      _error = null;
+      if (reset) {
+        _loading = true;
+        _error = null;
+      } else {
+        _loadingMore = true;
+      }
     });
     try {
       final api = context.read<AuthController>().api;
-      final res = await Future.wait([
-        api.get(
-          '/transactions',
-          query: {
-            'search': _search,
-            'transaction_type': _typeFilter,
-            'page_size': 100,
-          },
+      final txFuture = api.get(
+        '/transactions',
+        query: {
+          'search': _search,
+          'transaction_type': _typeFilter,
+          'page': targetPage,
+          'page_size': _pageSize,
+        },
+      );
+      final res = reset
+          ? await Future.wait([txFuture, api.get('/accounts')])
+          : [await txFuture];
+      final txMap = res[0] as Map;
+      final pageItems = List<Map<String, dynamic>>.from(
+        ((txMap['items'] as List?) ?? []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
         ),
-        api.get('/accounts'),
-      ]);
+      );
+      final total = (txMap['total'] as num?)?.toInt() ?? pageItems.length;
       if (mounted) {
         setState(() {
-          _items = List<Map<String, dynamic>>.from(
-            ((res[0] as Map)['items'] as List).map(
-              (e) => Map<String, dynamic>.from(e as Map),
-            ),
-          );
-          _accounts = List<Map<String, dynamic>>.from(
-            (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)),
-          );
-          _loading = false;
+          _page = targetPage;
+          _total = total;
+          if (reset) {
+            _items = pageItems;
+            _accounts = List<Map<String, dynamic>>.from(
+              (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+            );
+            _loading = false;
+          } else {
+            final seen = _items.map((e) => e['id']).toSet();
+            for (final it in pageItems) {
+              if (!seen.contains(it['id'])) _items.add(it);
+            }
+            _loadingMore = false;
+          }
         });
       }
     } catch (e) {
@@ -67,8 +97,36 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         setState(() {
           _error = e.toString();
           _loading = false;
+          _loadingMore = false;
         });
       }
+    }
+  }
+
+  Future<void> _exportStatementPdf() async {
+    if (_exportingPdf) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final bytes = await context.read<AuthController>().api.getBytes(
+        '/reports/statement-pdf',
+      );
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/SpendWise_Transaction_Statement.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          text: 'SpendWise AI Transaction Statement (Full Period)',
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Statement PDF export failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
     }
   }
 
@@ -100,6 +158,17 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         title: const Text('Transactions'),
         actions: [
           IconButton(
+            tooltip: 'Export Statement PDF',
+            icon: _exportingPdf
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf_outlined),
+            onPressed: _exportingPdf ? null : _exportStatementPdf,
+          ),
+          IconButton(
             tooltip: 'Import Statement',
             icon: const Icon(Icons.upload_file_outlined),
             onPressed: () async {
@@ -109,7 +178,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   builder: (_) => const StatementUploadScreen(),
                 ),
               );
-              if (changed == true) _load();
+              if (changed == true) _load(reset: true);
             },
           ),
         ],
@@ -171,11 +240,38 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     onAction: _addEdit,
                   )
                 : RefreshIndicator(
-                    onRefresh: _load,
+                    onRefresh: () => _load(reset: true),
                     child: ListView.builder(
                       padding: const EdgeInsets.all(16),
-                      itemCount: _items.length,
+                      itemCount: _items.length + 1,
                       itemBuilder: (_, i) {
+                        if (i == _items.length) {
+                          final hasMore = _items.length < _total;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'Showing ${_items.length} of $_total transaction(s)',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                if (hasMore) ...[
+                                  const SizedBox(height: 8),
+                                  OutlinedButton(
+                                    onPressed: _loadingMore
+                                        ? null
+                                        : () => _load(reset: false),
+                                    child: Text(
+                                      _loadingMore
+                                          ? 'Loading...'
+                                          : 'Load More Transactions',
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        }
                         final t = _items[i];
                         return Dismissible(
                           key: ValueKey(t['id']),
@@ -516,10 +612,12 @@ class StatementUploadScreen extends StatefulWidget {
 class _StatementUploadScreenState extends State<StatementUploadScreen> {
   List<Map<String, dynamic>> _accounts = [];
   String? _accountId;
-  String _bankFormat = 'sbi';
+  String _bankFormat = 'generic';
   final _passCtrl = TextEditingController();
   Map<String, dynamic>? _parsed;
   Map<String, dynamic>? _modelInfo;
+  String _progressStage = '';
+  String _importIdempotencyKey = '';
   bool _busy = false;
   String? _error;
 
@@ -657,6 +755,8 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
       if (mounted) {
         setState(() {
           _parsed = result;
+          _importIdempotencyKey = const Uuid().v4();
+          _progressStage = '';
           _busy = false;
         });
       }
@@ -686,6 +786,9 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
                 '/statements/confirm',
                 data: {
                   'import_id': parsed['id'],
+                  'idempotency_key': _importIdempotencyKey.isNotEmpty
+                      ? _importIdempotencyKey
+                      : null,
                   'account_id': _accountId,
                   'skip_duplicates': true,
                   'rows': txns
@@ -801,35 +904,172 @@ class _StatementUploadScreenState extends State<StatementUploadScreen> {
           ],
           if (_parsed != null) ...[
             const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Extraction Summary (${_parsed!['bank_format']})',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Extracted: ${_parsed!['extracted_count']} | Duplicates flagged: ${_parsed!['duplicate_count']} | Pages: ${_parsed!['page_count']}',
-                    ),
-                    if (_parsed!['reconciled'] != null)
-                      Text(
-                        _parsed!['reconciled'] == true
-                            ? 'Opening/Closing Balance: Reconciled'
-                            : 'Opening/Closing Balance: Mismatch warning',
-                        style: TextStyle(
-                          color: _parsed!['reconciled'] == true
-                              ? AppColors.income
-                              : AppColors.warning,
-                          fontWeight: FontWeight.w600,
+            Builder(
+              builder: (_) {
+                final pageCounts = List<Map<String, dynamic>>.from(
+                  ((_parsed!['page_counts'] as List?) ?? []).map(
+                    (e) => Map<String, dynamic>.from(e as Map),
+                  ),
+                );
+                final rejected = List<Map<String, dynamic>>.from(
+                  ((_parsed!['rejected_rows'] as List?) ?? []).map(
+                    (e) => Map<String, dynamic>.from(e as Map),
+                  ),
+                );
+                final opBal = _parsed!['opening_balance'] as num?;
+                final clBal = _parsed!['closing_balance'] as num?;
+                final totCr = _parsed!['total_credits'] as num?;
+                final totDr = _parsed!['total_debits'] as num?;
+                final isComplete = _parsed!['complete'] == true;
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Extraction Summary (${_parsed!['bank_format']})',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            StatusPill(
+                              label: isComplete
+                                  ? 'Verified Complete'
+                                  : 'Review Required',
+                              color: isComplete
+                                  ? AppColors.income
+                                  : AppColors.warning,
+                            ),
+                          ],
                         ),
-                      ),
-                  ],
-                ),
-              ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Extracted: ${_parsed!['extracted_count']}'
+                          '${_parsed!['expected_count'] != null ? " / ${_parsed!['expected_count']}" : ""}'
+                          ' | Duplicates: ${_parsed!['duplicate_count']}'
+                          ' | Rejected: ${rejected.length}'
+                          ' | Pages: ${_parsed!['page_count']}',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        if (opBal != null ||
+                            clBal != null ||
+                            totCr != null ||
+                            totDr != null) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              if (opBal != null)
+                                Text(
+                                  'Opening: ${AppFormatters.inr(opBal)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              if (totCr != null)
+                                Text(
+                                  'Credit: ${AppFormatters.inr(totCr)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.income,
+                                  ),
+                                ),
+                              if (totDr != null)
+                                Text(
+                                  'Debit: ${AppFormatters.inr(totDr)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.expense,
+                                  ),
+                                ),
+                              if (clBal != null)
+                                Text(
+                                  'Closing: ${AppFormatters.inr(clBal)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (_parsed!['reconciled'] != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            _parsed!['reconciled'] == true
+                                ? 'Opening/Closing Balance: Reconciled'
+                                : 'Opening/Closing Balance: Mismatch warning',
+                            style: TextStyle(
+                              color: _parsed!['reconciled'] == true
+                                  ? AppColors.income
+                                  : AppColors.warning,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                        if (pageCounts.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text(
+                              'Per-Page Audit Counts',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            children: pageCounts
+                                .map(
+                                  (pc) => Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 3),
+                                      child: Text(
+                                        'Page ${pc['page']}: ${pc['extracted_rows']} extracted / ${pc['candidate_rows']} detected'
+                                        '${(pc['rejected_rows'] as num? ?? 0) > 0 ? " • ${pc['rejected_rows']} rejected" : ""}',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ],
+                        if (rejected.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          ...rejected
+                              .take(10)
+                              .map(
+                                (rj) => Text(
+                                  'Rejected (Page ${rj['page']}, Row ${rj['candidate_row']}): ${rj['reason']}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: AppColors.expense,
+                                  ),
+                                ),
+                              ),
+                        ],
+                        if (_progressStage.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(_progressStage),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
             ...warnings.map(
               (w) => Padding(

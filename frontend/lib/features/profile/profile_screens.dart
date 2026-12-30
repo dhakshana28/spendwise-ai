@@ -181,6 +181,32 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _busy = false;
 
+  Future<void> _downloadStatementPdf() async {
+    setState(() => _busy = true);
+    try {
+      final bytes = await context.read<AuthController>().api.getBytes(
+        '/reports/statement-pdf',
+      );
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/SpendWise_Transaction_Statement.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          text: 'SpendWise AI Full Transaction Statement (INR)',
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Statement export failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _downloadReport({String period = 'monthly'}) async {
     setState(() => _busy = true);
     try {
@@ -551,6 +577,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         )
                       : const Icon(Icons.share_outlined),
                   onTap: _busy ? null : () => _downloadReport(period: 'yearly'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(
+                    Icons.receipt_long_outlined,
+                    color: AppColors.primary,
+                  ),
+                  title: const Text('Full Transaction Statement PDF'),
+                  subtitle: const Text(
+                    'All recorded transactions with running balances (green credit / red debit)',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: _busy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.chevron_right_rounded),
+                  onTap: _busy ? null : _downloadStatementPdf,
                 ),
               ],
             ),

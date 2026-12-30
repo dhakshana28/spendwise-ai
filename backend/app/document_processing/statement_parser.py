@@ -76,6 +76,10 @@ class StatementParseResult:
     ocr_engine: str | None = None
     requires_manual_mapping: bool = False
     detected_columns: list[str] | None = None
+    page_counts: list[dict[str, Any]] | None = None
+    rejected_rows: list[dict[str, Any]] | None = None
+    expected_count: int | None = None
+    complete: bool | None = None
 
 
 def _norm_header(name: str) -> str:
@@ -185,6 +189,8 @@ def parse_csv_statement(
         )
 
     extracted: list[dict[str, Any]] = []
+    rejected_rows: list[dict[str, Any]] = []
+    candidate_rows = 0
     seen_header_norm = [_norm_header(h) for h in headers]
 
     for row_num, row in enumerate(reader[header_idx + 1 :], start=header_idx + 2):
@@ -206,10 +212,12 @@ def parse_csv_statement(
                 extracted[-1]["description"] = f"{extracted[-1]['description']} {desc}".strip()
             continue
 
+        candidate_rows += 1
         try:
             iso_date = parse_date_flexible(raw_date).isoformat()
         except ValueError:
-            warnings.append(f"Row {row_num}: skipped unrecognized date '{raw_date}'.")
+            warnings.append(f"Row {row_num}: skipped unrecognized date.")
+            rejected_rows.append({"page": 1, "candidate_row": candidate_rows, "reason": "Unrecognized date format"})
             continue
 
         ref = (
@@ -276,6 +284,15 @@ def parse_csv_statement(
         closing_balance=closing_bal,
         reconciled=reconciled,
         detected_columns=headers,
+        page_counts=[{
+            "page": 1,
+            "candidate_rows": candidate_rows,
+            "extracted_rows": len(extracted),
+            "rejected_rows": len(rejected_rows),
+        }],
+        rejected_rows=rejected_rows,
+        expected_count=candidate_rows,
+        complete=(bool(extracted) and not rejected_rows and (reconciled is not False)),
     )
 
 
@@ -449,8 +466,93 @@ def parse_pdf_statement(
                 ocr_engine=None,
             )
 
+        # Digital PDF: run conservative positional table extractor FIRST (exact per-page audit & reconciliation).
+        from app.document_processing.positional_parser import parse_pdf as _pos_parse_pdf
+
+        pos = _pos_parse_pdf(content, password=password)
+        if pos.rows:
+            pos_txns: list[dict[str, Any]] = []
+            for r in pos.rows:
+                direction = "credit" if r.credit > 0 else "debit"
+                amt = float(r.credit if r.credit > 0 else r.debit)
+                amt_paise = rupees_to_paise(amt)
+                pos_txns.append({
+                    "transaction_date": r.date,
+                    "description": r.description,
+                    "reference": r.reference or None,
+                    "debit": float(r.debit),
+                    "credit": float(r.credit),
+                    "amount": float(round_inr(amt)),
+                    "amount_paise": amt_paise,
+                    "direction": direction,
+                    "transaction_type": "income" if direction == "credit" else "expense",
+                    "balance": float(r.balance),
+                    "page": r.page,
+                    "confidence": 0.98 if pos.complete else 0.85,
+                    "fingerprint": fingerprint_transaction(
+                        account_id, r.date, amt_paise, direction, r.description, r.reference or ""
+                    ),
+                })
+
+            pos_warnings = list(pos.issues)
+            op = float(pos.opening) if pos.opening is not None else None
+            cl = float(pos.closing) if pos.closing is not None else None
+            rec: bool | None = None
+            if op is not None and cl is not None:
+                rec = not any("mismatch" in w.lower() for w in pos.issues)
+            else:
+                op2, cl2, rec2 = _reconcile_balances(pos_txns, pos_warnings)
+                op = op if op is not None else op2
+                cl = cl if cl is not None else cl2
+                rec = rec2
+
+            # Compare candidate extractors using ACTUAL running-balance reconciliation
+            # (never overriding a complete positional extraction; handles single-string Cr/Dr layouts).
+            if not pos.complete and pos.rejected_rows:
+                h_warnings: list[str] = []
+                h_txns = _extract_lines_to_transactions(all_lines, account_id, h_warnings)
+                h_op, h_cl, h_rec = _reconcile_balances(h_txns, h_warnings)
+                if h_rec is True and len(h_txns) > len(pos_txns):
+                    return StatementParseResult(
+                        bank_format=bank_hint or "generic_pdf",
+                        is_scanned=False,
+                        page_count=page_count,
+                        transactions=h_txns,
+                        warnings=h_warnings,
+                        opening_balance=h_op,
+                        closing_balance=h_cl,
+                        reconciled=h_rec,
+                        page_counts=[{
+                            "page": p_idx,
+                            "candidate_rows": sum(1 for t in h_txns if t.get("page") == p_idx) if any(t.get("page") for t in h_txns) else 0,
+                            "extracted_rows": sum(1 for t in h_txns if t.get("page") == p_idx) if any(t.get("page") for t in h_txns) else 0,
+                            "rejected_rows": 0,
+                        } for p_idx in range(1, page_count + 1)],
+                        rejected_rows=[],
+                        expected_count=len(h_txns),
+                        complete=False,
+                    )
+
+            return StatementParseResult(
+                bank_format=bank_hint or "positional_pdf",
+                is_scanned=False,
+                page_count=page_count,
+                transactions=pos_txns,
+                warnings=pos_warnings,
+                opening_balance=op,
+                closing_balance=cl,
+                reconciled=rec,
+                page_counts=pos.page_counts,
+                rejected_rows=pos.rejected_rows,
+                expected_count=pos.expected_count,
+                complete=pos.complete,
+            )
+
+        # Fallback heuristic extraction only when no positional digital table header was matched.
         txns = _extract_lines_to_transactions(all_lines, account_id, warnings)
         op, cl, rec = _reconcile_balances(txns, warnings)
+        if pos.issues:
+            warnings.extend(pos.issues[:5])
         return StatementParseResult(
             bank_format=bank_hint or "generic_pdf",
             is_scanned=False,
@@ -460,6 +562,10 @@ def parse_pdf_statement(
             opening_balance=op,
             closing_balance=cl,
             reconciled=rec,
+            page_counts=pos.page_counts or None,
+            rejected_rows=pos.rejected_rows or [],
+            expected_count=pos.expected_count,
+            complete=False,
         )
     finally:
         doc.close()

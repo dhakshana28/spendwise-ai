@@ -390,6 +390,16 @@ void main() {
       );
       expect(find.text('Salary Credit'), findsOneWidget);
       expect(find.text('ATM Withdrawal'), findsOneWidget);
+      // Verify green/red amounts render WITHOUT + or - prefixes and WITH semantic labels.
+      expect(find.textContaining('+₹'), findsNothing);
+      expect(find.textContaining('-₹'), findsNothing);
+      expect(find.textContaining('Credit • Salary'), findsOneWidget);
+      expect(
+        find.textContaining('Transfer • Internal transfer'),
+        findsOneWidget,
+      );
+      expect(find.text('₹80,000'), findsOneWidget);
+      expect(find.text('₹10,000'), findsOneWidget);
     });
   });
 

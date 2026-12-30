@@ -400,6 +400,8 @@ async def parse_statement(
         })
 
     transfer_hints = detect_possible_internal_transfers(enriched, existing_txns)
+    total_credits = round(sum(float(r.get("credit") or 0.0) for r in enriched), 2)
+    total_debits = round(sum(float(r.get("debit") or 0.0) for r in enriched), 2)
     import_id = new_id("imp")
     import_doc = {
         "id": import_id,
@@ -409,8 +411,14 @@ async def parse_statement(
         "is_scanned": parsed.is_scanned,
         "ocr_engine": parsed.ocr_engine,
         "page_count": parsed.page_count,
+        "page_counts": parsed.page_counts or [],
+        "rejected_rows": parsed.rejected_rows or [],
+        "expected_count": parsed.expected_count,
+        "complete": parsed.complete,
         "extracted_count": len(enriched),
         "duplicate_count": dup_count,
+        "total_credits": total_credits,
+        "total_debits": total_debits,
         "opening_balance": parsed.opening_balance,
         "closing_balance": parsed.closing_balance,
         "reconciled": parsed.reconciled,
@@ -532,8 +540,9 @@ class ImportRow(BaseModel):
 
 class StatementConfirmRequest(BaseModel):
     import_id: str | None = None
+    idempotency_key: str | None = Field(default=None, max_length=120)
     account_id: str
-    rows: list[ImportRow] = Field(min_length=1, max_length=1000)
+    rows: list[ImportRow] = Field(min_length=1, max_length=5000)
     skip_duplicates: bool = True
 
 
@@ -544,6 +553,16 @@ async def confirm_statement_import(
     store: BaseStore = Depends(get_store),
 ):
     ledger_service.get_account(store, user.uid, payload.account_id)
+    if payload.idempotency_key:
+        prev = store.get_doc(user.uid, "idempotency_keys", f"stmt_{payload.idempotency_key}")
+        if prev:
+            return {
+                "imported_count": int(prev.get("imported_count", 0)),
+                "skipped_duplicates": int(prev.get("skipped_duplicates", 0)),
+                "errors": [],
+                "idempotent_replay": True,
+            }
+
     existing_txns = store.list_docs(user.uid, "transactions")
     existing_fps = {
         fingerprint_transaction(
@@ -594,6 +613,17 @@ async def confirm_statement_import(
         except Exception as exc:
             errors.append(f"Row {idx + 1}: {exc}")
 
+    if payload.idempotency_key:
+        store.set_doc(
+            user.uid,
+            "idempotency_keys",
+            f"stmt_{payload.idempotency_key}",
+            {
+                "id": f"stmt_{payload.idempotency_key}",
+                "imported_count": imported,
+                "skipped_duplicates": skipped,
+            },
+        )
     if payload.import_id:
         store.set_doc(
             user.uid,

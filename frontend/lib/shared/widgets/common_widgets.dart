@@ -485,17 +485,21 @@ class TransactionTile extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '${txn['category'] ?? type} • ${AppFormatters.dateShort(txn['transaction_date']?.toString())}',
+          '${isTransfer ? 'Transfer' : (isCredit ? 'Credit' : 'Debit')} • ${txn['category'] ?? type} • ${AppFormatters.dateShort(txn['transaction_date']?.toString())}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 12),
         ),
-        trailing: Text(
-          '${isCredit ? '+' : '-'}${AppFormatters.inr(amount, decimals: false)}',
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            color: color,
-            fontSize: 14,
+        trailing: Semantics(
+          label:
+              '${isTransfer ? 'Transfer' : (isCredit ? 'Credit' : 'Debit')} ${AppFormatters.inr(amount, decimals: false)}',
+          child: Text(
+            AppFormatters.inr(amount, decimals: false),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: color,
+              fontSize: 14,
+            ),
           ),
         ),
       ),
