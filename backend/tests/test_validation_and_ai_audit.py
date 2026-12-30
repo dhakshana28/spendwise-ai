@@ -262,9 +262,10 @@ def test_ai_gemini_model_fallback_and_outage_handling():
             include_context=False,
             consent_confirmed=False,
         )
+        # Pre-seeded retired gemini-2.5-flash is skipped in 0ms; falls back from 404 to gemini-flash-lite-latest.
         assert mock_post.call_count == 2
         assert res["mode"] == "gemini"
-        assert res["model"] == "gemini-3.5-flash-lite"
+        assert res["model"] == "gemini-flash-lite-latest"
         assert "7,00,000" in res["reply"]
 
     # Complete outage falls back cleanly with honest warning

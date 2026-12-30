@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 
 from app.config.settings import Settings
@@ -28,20 +29,28 @@ from app.utils.money import format_inr, paise_to_float
 
 logger = logging.getLogger(__name__)
 
-# Caches models confirmed retired/404 in this process so we never waste latency re-hitting them.
-_UNAVAILABLE_MODELS: set[str] = set()
+# Pre-seeded with models confirmed retired/404 by Google's Gemini API so we never waste latency hitting them.
+_UNAVAILABLE_MODELS: set[str] = {
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
+}
+
+_VERIFIED_FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+)
 
 
-def needs_financial_context(question: str) -> bool:
-    """Return False for simple greetings & pure concept questions to avoid slow Firestore reads."""
+def _is_greeting(question: str) -> bool:
     low = (question or "").strip().lower()
-    if not low:
-        return False
     words = re.findall(r"[a-z]+", low)
-    if len(words) <= 3 and set(words) <= {
+    return 0 < len(words) <= 4 and set(words) <= {
         "hi",
         "hello",
         "hey",
+        "hii",
         "vanakkam",
         "good",
         "morning",
@@ -53,9 +62,72 @@ def needs_financial_context(question: str) -> bool:
         "ok",
         "okay",
         "bye",
-    }:
+        "namaste",
+    }
+
+
+def _build_follow_ups(question: str, facts: dict[str, Any]) -> list[str]:
+    low = (question or "").lower()
+    if _is_greeting(question):
+        return [
+            "What is SIP?",
+            "How much can I safely spend?",
+            "What is the difference between FD and RD?",
+        ]
+    if "sip" in low:
+        return [
+            "What is the difference between SIP, STP and SWP?",
+            "Explain SWP in simple English.",
+            "How much can I invest each month?",
+        ]
+    if "fd" in low or "rd" in low:
+        return [
+            "How is my bank deposit covered under DICGC?",
+            "Compare FD with SIP for 5 years.",
+            "What is auto-sweep FD?",
+        ]
+    if "swp" in low or "stp" in low:
+        return [
+            "What is the difference between SIP, STP and SWP?",
+            "Explain retirement planning.",
+            "How does tax apply on SWP withdrawals?",
+        ]
+    if any(k in low for k in ("car", "home", "house", "loan")):
+        return [
+            "How much down payment should I make?",
+            "Flat rate vs reducing balance interest?",
+            "How does prepayment reduce my loan interest?",
+        ]
+    if facts.get("safe_to_spend_analysis") or "spend" in low:
+        return [
+            "Analyse my monthly income and expenses.",
+            "Am I overspending my budget?",
+            "What payments are coming up next week?",
+        ]
+    if facts.get("budget_analysis") or "budget" in low:
+        return [
+            "How much can I safely spend this month?",
+            "What payments are coming up on my calendar?",
+        ]
+    if facts.get("portfolio_risk_analysis") or "portfolio" in low:
+        return [
+            "What happens if the market falls 20%?",
+            "How much of my bank deposits is covered under DICGC?",
+        ]
+    return [
+        "What is my monthly surplus?",
+        "Explain SIP in simple English.",
+        "Explain retirement planning.",
+    ]
+
+
+def needs_financial_context(question: str) -> bool:
+    """Return False for greetings & pure financial-education queries to keep replies fast & focused."""
+    low = (question or "").strip().lower()
+    if not low or _is_greeting(low):
         return False
-    pure_meta = (
+
+    pure_concept_patterns = (
         "what can you do",
         "who are you",
         "help me",
@@ -68,6 +140,7 @@ def needs_financial_context(question: str) -> bool:
         "explain emi",
         "explain apr",
         "what is sip",
+        "what is a sip",
         "what is fd",
         "what is rd",
         "what is swp",
@@ -75,47 +148,59 @@ def needs_financial_context(question: str) -> bool:
         "what is emi",
         "what is apr",
         "what is dicgc",
+        "what is home loan",
+        "what is a home loan",
+        "what is car loan",
+        "what is a car loan",
         "what is mutual fund",
         "what is compound",
         "difference between",
+        "explain retirement planning",
+        "swp pathi",
+        "sip pathi",
+        "fd pathi",
+        "rd pathi",
+        "stp pathi",
+        "emi pathi",
     )
-    personal_signals = (
+    strong_personal_signals = (
         "my ",
         "i have",
         "i earn",
+        "i want to buy",
         "can i",
         "afford",
-        "salary",
-        "expense",
-        "income",
-        "account",
-        "balance",
+        "surplus",
+        "monthly income",
+        "monthly expense",
         "spend today",
         "spend this",
         "safe to spend",
         "safe-to-spend",
+        "safely spend",
         "budget",
+        "overspend",
         "upcoming",
         "next week",
         "next month",
         "calendar",
-        "due",
+        "due date",
         "portfolio",
         "concentrated",
         "market falls",
         "dicgc",
-        "sweep",
+        "auto-sweep",
+        "auto sweep",
+        "sweep fd",
         "credit card",
-        "retire",
-        "child",
-        "enaku",
         "ennoda",
         "lakh",
         "crore",
         "₹",
-        "rs",
+        "rs ",
+        "rs.",
     )
-    if any(p in low for p in pure_meta) and not any(s in low for s in personal_signals):
+    if any(p in low for p in pure_concept_patterns) and not any(s in low for s in strong_personal_signals):
         return False
     return True
 
@@ -559,169 +644,426 @@ def compute_verified_facts(
     return facts
 
 
+def _is_tanglish(text: str) -> bool:
+    low = (text or "").lower()
+    return any(w in low for w in ("enaku", "ennoda", "epdi", "pathi", "sollu", "iruku", "kadan", "panna", "enna", "panradhu"))
+
+
+def _is_tamil_script(text: str) -> bool:
+    return any("\u0b80" <= ch <= "\u0bff" for ch in (text or ""))
+
+
+def _concept_fallback(question: str) -> str | None:
+    """Return a concise, accurate, question-specific educational guide when Gemini is unavailable."""
+    low = (question or "").lower()
+    ta_tanglish = _is_tanglish(low) or _is_tamil_script(low)
+
+    if _is_greeting(question):
+        if ta_tanglish:
+            return (
+                "Vanakkam! Naan **SpendWise AI**, unga personal finance assistant.\n\n"
+                "Neenga enkitta idhellam kekkalam:\n"
+                "- **Financial basics:** SIP, FD, RD, SWP, STP, Home Loan & EMI\n"
+                "- **Your numbers (Context ON):** Monthly surplus, Safe-to-Spend, budget & portfolio risk\n"
+                "- **Planning:** Car/home purchase comparison, retirement & child goals\n\n"
+                "Enna help venum?"
+            )
+        return (
+            "Hello! I'm **SpendWise AI**, your personal finance assistant for India (INR).\n\n"
+            "You can ask me about:\n"
+            "- **Financial concepts:** SIP, FD vs RD, SWP, STP, home loans, and EMI\n"
+            "- **Your own numbers (with Context ON):** monthly surplus, Safe-to-Spend, budget alerts, and portfolio risk\n"
+            "- **Planning decisions:** buying a car or home, loan prepayment, retirement, or goals\n\n"
+            "What would you like to understand today?"
+        )
+
+    if "difference between" in low and "fd" in low and "rd" in low:
+        return (
+            "### Fixed Deposit (FD) vs Recurring Deposit (RD)\n\n"
+            "| Feature | Fixed Deposit (FD) | Recurring Deposit (RD) |\n"
+            "|---|---|---|\n"
+            "| **How you invest** | One-time lump sum | Fixed amount every month |\n"
+            "| **Best for** | Money you already have | Salaried / regular monthly saving |\n"
+            "| **Returns** | Fixed contracted rate | Fixed contracted rate (usually similar to FD) |\n"
+            "| **Liquidity** | Premature exit allowed (penalty may apply) | Premature exit allowed (penalty may apply) |\n"
+            "| **Tax** | Interest taxed at your income slab | Interest taxed at your income slab |\n\n"
+            "Open **Planner → Investment Calculators** to compare exact maturity amounts for your bank's current rates."
+        )
+
+    if "sip" in low and "swp" in low and "stp" in low:
+        return (
+            "### SIP vs STP vs SWP\n\n"
+            "- **SIP (Systematic Investment Plan):** Invest a fixed amount every month from your bank account into a mutual fund to build wealth over time.\n"
+            "- **STP (Systematic Transfer Plan):** Park a lump sum in a lower-risk fund and transfer a fixed amount regularly into another fund (e.g., equity) to reduce timing risk.\n"
+            "- **SWP (Systematic Withdrawal Plan):** Withdraw a fixed amount regularly from an existing investment corpus (useful for monthly income — monitor depletion risk).\n\n"
+            "*Note:* Mutual fund returns are market-linked and never guaranteed."
+        )
+
+    if any(k in low for k in ("what is sip", "what is a sip", "explain sip", "sip pathi")):
+        if ta_tanglish:
+            return (
+                "### SIP (Systematic Investment Plan)\n\n"
+                "**SIP** na ovvoru maasamum oru fixed amount mutual fund-la invest panra simple method.\n\n"
+                "- **Epdi work aagudhu:** Bank account-la irundhu auto-debit aagi units vaangum (market kuraiva irundha adhiga units kidaikum).\n"
+                "- **Benefits:** Discipline-oda save pannalam, long-term compounding benefit, chinna amount-la (₹500–₹1,000) start pannalam.\n"
+                "- **Risks:** Market-linked returns — guaranteed illai. Short-term-la value kuraiyalaam.\n"
+                "- **Example:** Maasam ₹5,000 invest panna, 1 year-la neenga potta total ₹60,000 (+ market gain or loss).\n\n"
+                "**Planner → Investment Calculators (SIP)** open panni unga exact projection paarkkalam."
+            )
+        return (
+            "### What is SIP (Systematic Investment Plan)?\n\n"
+            "A **SIP** lets you invest a fixed amount regularly (usually monthly) into a mutual fund instead of investing a large lump sum all at once.\n\n"
+            "- **How it works:** On your chosen date each month, money is invested automatically. You buy more units when prices are lower and fewer when prices are higher.\n"
+            "- **Benefits:** Easy to start with small amounts, builds saving habit, and benefits from long-term compounding.\n"
+            "- **Risks:** Returns are **market-linked and not guaranteed** — values can fall in the short term.\n"
+            "- **Simple example:** Investing **₹5,000/month** for 10 years puts in **₹6,00,000** of your own money; final value depends on actual market returns.\n\n"
+            "Try **Planner → Investment Calculators (SIP)** to simulate different return rates and step-ups."
+        )
+
+    if any(k in low for k in ("what is swp", "explain swp", "swp pathi")):
+        if ta_tanglish:
+            return (
+                "### SWP (Systematic Withdrawal Plan)\n\n"
+                "**SWP** na neenga already save panna mutual fund investment-la irundhu ovvoru maasamum oru fixed amount edukuradhu.\n\n"
+                "- **Epdi work aagudhu:** Fund units konjam konjama sell aagi unga bank account-ku monthly payout varum; meedhi amount growth-la irukkum.\n"
+                "- **Benefits:** Retirement or regular cash flow-ku useful; withdraw panra amount-la gain part-ku mattum tax varum.\n"
+                "- **Risk:** Return-a vida withdrawal adhigama irundha principal seekiram theerndhu pogalam (depletion risk).\n\n"
+                "**Planner → Investment Calculators (SWP)** open panni unga balance evlo naal varum nu check pannunga."
+            )
+        return (
+            "### What is SWP (Systematic Withdrawal Plan)?\n\n"
+            "An **SWP** lets you withdraw a fixed amount regularly (such as monthly) from an existing mutual fund investment while the remaining balance stays invested.\n\n"
+            "- **How it works:** Units are redeemed automatically on your selected schedule and credited to your bank account.\n"
+            "- **Benefits:** Flexible regular cash flow; only the capital-gain portion of each withdrawal is taxed.\n"
+            "- **Risks:** If withdrawals exceed investment growth (or markets drop early), your original money can run out earlier than expected.\n\n"
+            "Try **Planner → Investment Calculators (SWP)** to check sustainability and depletion dates."
+        )
+
+    if any(k in low for k in ("what is stp", "explain stp", "stp pathi")):
+        return (
+            "### What is STP (Systematic Transfer Plan)?\n\n"
+            "An **STP** gradually shifts money from one mutual fund (usually a lower-volatility debt/liquid fund) into another (such as an equity fund) on a fixed schedule.\n\n"
+            "- **Best for:** Investing a lump sum without putting the entire amount into the stock market on a single day.\n"
+            "- **Risks:** Market-linked returns are not guaranteed; each transfer counts as a redemption for tax/exit-load purposes."
+        )
+
+    if any(k in low for k in ("home loan", "house loan")):
+        return (
+            "### Understanding Home Loans\n\n"
+            "A **home loan** helps you buy or construct a house by borrowing from a bank or housing finance company and repaying it over a long period.\n\n"
+            "- **Down payment:** Usually 10%–25% of the property cost paid upfront from your savings (banks also follow LTV caps).\n"
+            "- **EMI (Monthly loan payment):** Combines part principal and part interest each month. Early EMIs pay mostly interest.\n"
+            "- **Interest & tenure:** Longer tenures (e.g., 20–30 years) lower monthly EMI but increase total interest paid significantly.\n"
+            "- **Prepayment:** For individual floating-rate home loans, RBI rules prohibit prepayment penalties.\n\n"
+            "Open **Planner → Smart Purchase & Wealth Planner** to compare down payments, tenures, and prepayment strategies."
+        )
+
+    if "what is fd" in low or "explain fd" in low or "fd pathi" in low:
+        return (
+            "### What is a Fixed Deposit (FD)?\n\n"
+            "A **Fixed Deposit (FD)** is a bank deposit where you lock a lump sum for a chosen period at a fixed interest rate.\n\n"
+            "- **Benefits:** Predictable contractual interest, low volatility, eligible for DICGC cover (up to ₹5,00,000 per depositor per bank including accrued interest).\n"
+            "- **Limitations:** Premature withdrawal may attract a penalty; interest is taxed at your income-tax slab (TDS rules apply above thresholds)."
+        )
+
+    if "what is rd" in low or "explain rd" in low or "rd pathi" in low:
+        return (
+            "### What is a Recurring Deposit (RD)?\n\n"
+            "A **Recurring Deposit (RD)** lets you deposit a fixed amount every month for a chosen tenure to earn predictable interest.\n\n"
+            "- **Best for:** Building disciplined monthly savings with low volatility.\n"
+            "- **Tax & liquidity:** Interest is taxed at your slab; premature closure may reduce interest."
+        )
+
+    if "what is emi" in low or "explain emi" in low or "emi pathi" in low:
+        return (
+            "### What is EMI (Equated Monthly Instalment)?\n\n"
+            "**EMI** is the fixed monthly payment you make to repay a loan. Every EMI includes:\n\n"
+            "- **Interest component:** Cost of borrowing for that month (higher in the early months).\n"
+            "- **Principal component:** Reduces your actual loan balance (grows over time)."
+        )
+
+    if "retirement planning" in low or "explain retirement" in low:
+        return (
+            "### Retirement Planning Basics\n\n"
+            "Retirement planning estimates how much money you need so your investments can cover living expenses after you stop working.\n\n"
+            "- **Inflation matters:** Expenses rise every year, so future monthly expenses will be much higher than today's.\n"
+            "- **Start early:** Longer time horizons let compounding reduce the monthly amount you need to save.\n"
+            "- **Stress check:** Always test lower-return scenarios so your corpus does not run out early.\n\n"
+            "Open **Planner → Goals → Retirement Planner** to calculate your exact number."
+        )
+
+    return None
+
+
 def _deterministic_fallback(question: str, facts: dict[str, Any], include_context: bool) -> str:
-    """Helpful, strictly honest non-AI explanation using verified backend calculations."""
-    lines = ["**SpendWise AI Summary (Deterministic Calculation Mode)**"]
+    """Question-specific, honest non-AI response using verified engines or glossary guides."""
+    concept = _concept_fallback(question)
+    if concept and not (
+        include_context
+        and any(
+            k in facts
+            for k in (
+                "safe_to_spend_analysis",
+                "budget_analysis",
+                "calendar_analysis",
+                "portfolio_risk_analysis",
+                "purchase_analysis",
+                "illustrative_purchase_analysis",
+                "retirement_analysis",
+                "credit_card_analysis",
+                "dicgc_analysis",
+                "auto_sweep_analysis",
+            )
+        )
+    ):
+        return concept
+
+    low = (question or "").lower()
+    sections: list[str] = []
+
     if not include_context:
-        lines.append(
-            "You did not enable financial context sharing for this query. "
-            "Enable consent in Settings or the assistant toggle for personalised calculations."
+        if concept:
+            return concept
+        return (
+            "Live AI explanations are temporarily unavailable right now, and financial context sharing is **OFF**.\n\n"
+            "You can tap **Retry** in a moment, ask a basic concept question (like *What is SIP?*, *FD vs RD*, or *What is a home loan?*), "
+            "or use the calculators under **Planner**."
         )
-        lines.append(
-            "Use the Loan Planner, Investment Calculators, Strategy Optimiser, and Stress Testing tools "
-            "to run exact calculations with your numbers."
-        )
-        return "\n\n".join(lines)
 
     inc = facts.get("effective_income_used", 0.0)
     exp = facts.get("effective_expenses_used", 0.0)
     emi = facts.get("effective_existing_emi_used", 0.0)
-    liq = facts.get("liquid_funds", 0.0)
-    nw = facts.get("net_worth", 0.0)
 
-    lines.append(
-        f"• **Liquid funds:** {format_inr(liq)} | **Net worth:** {format_inr(nw)}\n"
-        f"• **Monthly income ({facts.get('income_source')}):** {format_inr(inc)}\n"
-        f"• **Monthly expenses:** {format_inr(exp)} | **Existing EMIs:** {format_inr(emi)}"
-    )
-
-    if facts.get("emergency_runway_months") is not None:
-        lines.append(
-            f"• **Emergency runway:** ~{facts['emergency_runway_months']} months "
-            f"(target: {format_inr(facts.get('recommended_emergency_target', 0.0))})."
+    if any(k in low for k in ("monthly surplus", "income and expense", "analyse my monthly", "my income", "my expense", "cash flow")):
+        surplus = inc - exp - emi
+        sections.append(
+            f"### Your Monthly Cash Flow ({facts.get('income_source', 'recorded')})\n\n"
+            f"- **Monthly income:** {format_inr(inc)}\n"
+            f"- **Monthly expenses:** {format_inr(exp)}\n"
+            f"- **Existing EMIs:** {format_inr(emi)}\n"
+            f"- **Estimated monthly surplus:** **{format_inr(surplus)}**"
         )
 
     exact_pa = facts.get("purchase_analysis")
     if exact_pa:
-        lines.append(
-            f"**Verified Breakdown for {format_inr(exact_pa['purchase_cost'])} purchase:**\n"
-            f"• Purchase cost: {format_inr(exact_pa['purchase_cost'])}\n"
-            f"• Down payment: {format_inr(exact_pa['down_payment'])}\n"
-            f"• Loan required: {format_inr(exact_pa['loan_required'])}\n"
-            f"• Remaining savings (before additional costs): {format_inr(exact_pa['remaining_savings_before_extra_costs'])}"
+        sec = (
+            f"### Purchase Breakdown ({format_inr(exact_pa['purchase_cost'])})\n\n"
+            f"- **Down payment:** {format_inr(exact_pa['down_payment'])}\n"
+            f"- **Loan required:** {format_inr(exact_pa['loan_required'])}\n"
+            f"- **Remaining savings (before extra costs):** {format_inr(exact_pa['remaining_savings_before_extra_costs'])}"
         )
         if exact_pa.get("calculated_emi") is not None:
-            lines.append(
-                f"• Calculated EMI at {exact_pa['interest_rate_pct']}% for {exact_pa['tenure_months']} months: "
+            sec += (
+                f"\n- **Calculated EMI** ({exact_pa['interest_rate_pct']}% for {exact_pa['tenure_months']} months): "
                 f"**{format_inr(exact_pa['calculated_emi'])}/month**"
             )
         if exact_pa.get("missing_inputs"):
-            lines.append(
-                f"• Missing details needed for EMI/affordability: {', '.join(exact_pa['missing_inputs'])}. "
-                "Please provide them or open **Planner → Smart Purchase & Wealth Planner**."
-            )
+            sec += f"\n- **Missing details needed:** {', '.join(exact_pa['missing_inputs'])}."
+        sections.append(sec)
     elif facts.get("purchase_validation_error"):
-        lines.append(f"• **Input check:** {facts['purchase_validation_error']}")
+        sections.append(f"**Input check:** {facts['purchase_validation_error']}")
 
-    dicgc = facts.get("dicgc_analysis")
-    if dicgc:
-        lines.append(
-            f"**DICGC Deposit Insurance Exposure (₹5L/bank limit):**\n"
-            f"• Eligible deposits: {format_inr(dicgc['total_eligible_deposits'])}\n"
-            f"• Within insurance limit: {format_inr(dicgc['total_insured_amount'])}\n"
-            f"• Above insurance limit: {format_inr(dicgc['total_uninsured_excess'])}\n"
-            f"• Excluded (cash/MFs/stocks/bonds): {format_inr(dicgc['excluded_non_deposit_assets_and_cash'])}"
+    pa = facts.get("illustrative_purchase_analysis")
+    if pa and not exact_pa:
+        aff = pa["affordability"]
+        sections.append(
+            f"### Illustrative Estimate for {format_inr(pa['purchase_amount'])}\n\n"
+            f"- **Assumed down payment:** {format_inr(pa['assumed_down_payment'])}\n"
+            f"- **Loan principal:** {format_inr(pa['assumed_loan_principal'])}\n"
+            f"- **Assumed terms:** {pa['assumed_annual_interest_rate']}% for {pa['assumed_tenure_months']} months\n"
+            f"- **Estimated EMI:** **{format_inr(pa['calculated_emi'])}/month**\n"
+            f"- **Assessment:** **{aff['label']}** ({'; '.join(aff['reasons'])})\n\n"
+            "Open **Planner → Smart Purchase & Wealth Planner** to compare full cash, down payment, FD, SIP & SWP strategies."
         )
-
-    ret = facts.get("retirement_analysis")
-    if ret:
-        lines.append(
-            f"**Verified Retirement Projection (age {ret['current_age']} → {ret['retirement_age']}):**\n"
-            f"• Monthly expense at retirement: {format_inr(ret['monthly_expense_at_retirement'])}\n"
-            f"• Required retirement corpus: {format_inr(ret['required_retirement_corpus'])}\n"
-            f"• Required monthly investment: {format_inr(ret['required_monthly_investment'])}"
-        )
-
-    cc_list = facts.get("credit_card_analysis")
-    if cc_list:
-        for c in cc_list:
-            lines.append(
-                f"**Credit Card Payoff ({c['card_name']}):**\n"
-                f"• Balance: {format_inr(c['outstanding_balance'])} (~{c['annualized_interest_pct']}% APR)\n"
-                f"• Estimated interest saved vs minimum due: {format_inr(c['estimated_interest_saved'] or 0)}"
-            )
-
-    sw = facts.get("auto_sweep_analysis")
-    if sw:
-        lines.append("**Per-Account Auto-Sweep FD Simulation (₹50,000 threshold, 3% vs 7% assumed):**")
-        for acc in sw["per_account"]:
-            lines.append(
-                f"• {acc['account_name']}: Sweep {format_inr(acc['potential_sweep_amount'])} → "
-                f"Extra gross interest ~{format_inr(acc['estimated_additional_gross_interest'])}/yr"
-            )
 
     sts = facts.get("safe_to_spend_analysis")
     if sts:
-        lines.append(
-            f"**AI Safe-to-Spend Estimate:**\n"
-            f"• Safe to spend today: {format_inr(sts['safe_to_spend_today'])}\n"
-            f"• Remaining weekly: {format_inr(sts['remaining_weekly_capacity'])} | "
-            f"Remaining monthly: {format_inr(sts['remaining_monthly_capacity'])}\n"
-            f"• Until next payday: {format_inr(sts['until_next_payday_capacity'])} | "
-            f"Shortfall: {format_inr(sts['projected_shortfall'])}"
+        sections.append(
+            "### Safe-to-Spend Estimate\n\n"
+            f"- **Safe to spend today:** **{format_inr(sts['safe_to_spend_today'])}**\n"
+            f"- **Remaining weekly:** {format_inr(sts['remaining_weekly_capacity'])}\n"
+            f"- **Remaining monthly:** {format_inr(sts['remaining_monthly_capacity'])}\n"
+            f"- **Until next payday:** {format_inr(sts['until_next_payday_capacity'])}\n"
+            f"- **Projected shortfall:** {format_inr(sts['projected_shortfall'])}"
         )
 
     ba = facts.get("budget_analysis")
     if ba:
         if ba.get("has_saved_budget"):
             alert_lines = "; ".join(a.get("message", "") for a in (ba.get("alerts") or [])[:3])
-            lines.append(
-                f"**Intelligent Budget Status ({ba['month']}):**\n"
-                f"• Budget: {format_inr(ba['total_budget'])} | Spent: {format_inr(ba['total_spent'])} | "
-                f"Remaining: {format_inr(ba['remaining_budget'])}\n"
-                f"• Est. month-end spend: {format_inr(ba['estimated_month_end_spend'])}"
-                + (f"\n• Alerts: {alert_lines}" if alert_lines else "")
+            sec = (
+                f"### Monthly Budget Status ({ba['month']})\n\n"
+                f"- **Total budget:** {format_inr(ba['total_budget'])}\n"
+                f"- **Spent so far:** {format_inr(ba['total_spent'])}\n"
+                f"- **Remaining:** {format_inr(ba['remaining_budget'])}\n"
+                f"- **Estimated month-end spend:** {format_inr(ba['estimated_month_end_spend'])}"
             )
+            if alert_lines:
+                sec += f"\n- **Alerts:** {alert_lines}"
+            sections.append(sec)
         else:
-            lines.append(
-                f"**Budget Proposal (No Saved Budget Yet):**\n"
-                f"• Proposed monthly total: {format_inr(ba.get('total_proposed_budget', 0.0))} | "
-                f"Projected surplus: {format_inr(ba.get('projected_surplus', 0.0))} "
-                f"(based on {ba.get('months_of_history', 0)} month(s) of history)."
+            sections.append(
+                "### Budget Proposal (No Saved Budget Yet)\n\n"
+                f"- **Proposed monthly total:** {format_inr(ba.get('total_proposed_budget', 0.0))}\n"
+                f"- **Projected surplus:** {format_inr(ba.get('projected_surplus', 0.0))}\n"
+                f"- **History used:** {ba.get('months_of_history', 0)} month(s)\n\n"
+                "Open **Budget Planner** to review, adjust, and save your limits."
             )
 
     ca = facts.get("calendar_analysis")
     if ca:
-        sf_txt = f"Shortfalls on {', '.join(ca['shortfall_dates'][:3])}" if ca.get("shortfall_dates") else "No shortfall dates predicted"
-        lines.append(
-            f"**Predictive Financial Calendar ({ca['month']}):**\n"
-            f"• Planned inflows: {format_inr(ca['total_inflows'])} | Planned outflows: {format_inr(ca['total_outflows'])}\n"
-            f"• {sf_txt}"
+        sf_txt = (
+            f"Shortfalls predicted on {', '.join(ca['shortfall_dates'][:3])}"
+            if ca.get("shortfall_dates")
+            else "No shortfall dates predicted"
+        )
+        sections.append(
+            f"### Financial Calendar ({ca['month']})\n\n"
+            f"- **Planned inflows:** {format_inr(ca['total_inflows'])}\n"
+            f"- **Planned outflows:** {format_inr(ca['total_outflows'])}\n"
+            f"- **Cash-flow status:** {sf_txt}"
         )
 
     pra = facts.get("portfolio_risk_analysis")
     if pra:
-        lines.append(
-            f"**Portfolio Risk Snapshot:**\n"
-            f"• Value: {format_inr(pra['total_portfolio_value'])} | Label: {pra['overall_risk_label']}\n"
-            f"• Liquidity ratio: {pra['liquidity_ratio_pct']}% | HHI concentration: {pra['hhi_concentration_index']}"
+        sections.append(
+            "### Portfolio Risk Snapshot\n\n"
+            f"- **Total portfolio value:** {format_inr(pra['total_portfolio_value'])}\n"
+            f"- **Risk label:** {pra['overall_risk_label']}\n"
+            f"- **Liquidity ratio:** {pra['liquidity_ratio_pct']}%\n"
+            f"- **HHI concentration index:** {pra['hhi_concentration_index']}"
         )
 
-    pa = facts.get("illustrative_purchase_analysis")
-    if pa:
-        aff = pa["affordability"]
-        lines.append(
-            f"**Illustrative Calculation for {format_inr(pa['purchase_amount'])} purchase:**\n"
-            f"• Assumed down payment (protecting emergency target): {format_inr(pa['assumed_down_payment'])}\n"
-            f"• Loan principal: {format_inr(pa['assumed_loan_principal'])} at {pa['assumed_annual_interest_rate']}% "
-            f"for {pa['assumed_tenure_months']} months → **EMI {format_inr(pa['calculated_emi'])}/month**\n"
-            f"• Assessment: **{aff['label']}** ({'; '.join(aff['reasons'])})"
-        )
-        lines.append(
-            "For a complete comparison across Maximum Down Payment, Loan+FD, Loan+SIP, Loan+SWP, and "
-            "Prepayment strategies, open **Planner → Strategy Comparison**."
-        )
-    elif inc <= 0:
-        lines.append(
-            "No income has been recorded yet. Complete your **Financial Profile** or record income transactions "
-            "to receive accurate affordability and surplus guidance."
+    dicgc = facts.get("dicgc_analysis")
+    if dicgc:
+        sections.append(
+            "### DICGC Deposit Insurance (₹5,00,000/bank limit)\n\n"
+            f"- **Eligible deposits:** {format_inr(dicgc['total_eligible_deposits'])}\n"
+            f"- **Within insurance limit:** {format_inr(dicgc['total_insured_amount'])}\n"
+            f"- **Above insurance limit:** {format_inr(dicgc['total_uninsured_excess'])}\n"
+            f"- **Excluded (cash/MFs/stocks/bonds):** {format_inr(dicgc['excluded_non_deposit_assets_and_cash'])}"
         )
 
-    lines.append(
-        "_Note: Generated by SpendWise's verified calculation engine (Gemini AI is not configured or unavailable). "
-        "This is educational decision support, not guaranteed financial advice or loan approval._"
+    ret = facts.get("retirement_analysis")
+    if ret:
+        sections.append(
+            f"### Retirement Projection (Age {ret['current_age']} → {ret['retirement_age']})\n\n"
+            f"- **Monthly expense at retirement:** {format_inr(ret['monthly_expense_at_retirement'])}\n"
+            f"- **Required retirement corpus:** **{format_inr(ret['required_retirement_corpus'])}**\n"
+            f"- **Required monthly investment:** **{format_inr(ret['required_monthly_investment'])}**"
+        )
+
+    cc_list = facts.get("credit_card_analysis")
+    if cc_list:
+        for c in cc_list:
+            sections.append(
+                f"### Credit Card Payoff ({c['card_name']})\n\n"
+                f"- **Balance:** {format_inr(c['outstanding_balance'])} (~{c['annualized_interest_pct']}% APR)\n"
+                f"- **Estimated interest saved vs minimum due:** {format_inr(c['estimated_interest_saved'] or 0)}"
+            )
+
+    sw = facts.get("auto_sweep_analysis")
+    if sw:
+        rows = "\n".join(
+            f"- **{acc['account_name']}:** Sweep {format_inr(acc['potential_sweep_amount'])} → "
+            f"extra gross interest ~{format_inr(acc['estimated_additional_gross_interest'])}/yr"
+            for acc in sw["per_account"]
+        )
+        sections.append(f"### Per-Account Auto-Sweep FD Simulation\n\n{rows}")
+
+    if sections:
+        return "\n\n".join(sections)
+
+    if concept:
+        return concept
+
+    if any(k in low for k in ("buy a car", "buy car", "buy a house", "buy home", "i want to buy")):
+        return (
+            "I'd be happy to help plan that purchase! Please share:\n\n"
+            "- **Estimated price** (e.g., ₹10,00,000)\n"
+            "- **Down payment** you plan to pay upfront\n"
+            "- **Interest rate & repayment period** (if taking a loan)\n\n"
+            "Or open **Planner → Smart Purchase & Wealth Planner** to compare full cash, loan, FD, SIP & SWP options side by side."
+        )
+
+    return (
+        "Live AI responses are temporarily unavailable right now, so I couldn't generate a conversational answer for that specific question.\n\n"
+        "Please tap **Retry** in a moment, or open the matching calculator under **Planner** to run exact numbers."
     )
-    return "\n\n".join(lines)
+
+
+def check_gemini_connectivity(settings: Settings) -> dict[str, Any]:
+    """Safely probe Gemini API from the running server without ever exposing secrets."""
+    cfg_model = (settings.gemini_model or "").strip()
+    if not settings.gemini_api_key:
+        return {
+            "gemini_configured": False,
+            "configured_model": cfg_model or None,
+            "status": "missing_key",
+            "reachable": False,
+            "model_used": None,
+            "http_status": None,
+            "latency_ms": 0,
+            "error_detail": "GEMINI_API_KEY is not set in server environment.",
+        }
+
+    candidates: list[str] = []
+    for m in (cfg_model, *_VERIFIED_FALLBACK_MODELS):
+        if m and m not in candidates and m not in _UNAVAILABLE_MODELS:
+            candidates.append(m)
+    if not candidates:
+        candidates = list(_VERIFIED_FALLBACK_MODELS)
+
+    import httpx
+
+    headers = {"x-goog-api-key": settings.gemini_api_key}
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}],
+        "generationConfig": {"maxOutputTokens": 8, "temperature": 0.0},
+    }
+    t_start = time.perf_counter()
+    last_status: int | None = None
+    last_err = "unknown"
+    for model_name in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                r = client.post(url, headers=headers, json=body)
+            last_status = r.status_code
+            if r.status_code == 200:
+                ms = round((time.perf_counter() - t_start) * 1000)
+                return {
+                    "gemini_configured": True,
+                    "configured_model": cfg_model or None,
+                    "configured_model_retired": cfg_model in _UNAVAILABLE_MODELS,
+                    "status": "ok",
+                    "reachable": True,
+                    "model_used": model_name,
+                    "http_status": 200,
+                    "latency_ms": ms,
+                    "error_detail": None,
+                }
+            if r.status_code == 404:
+                _UNAVAILABLE_MODELS.add(model_name)
+                last_err = f"model_404:{model_name}"
+                continue
+            last_err = f"http_{r.status_code}:{model_name}"
+            if r.status_code in {401, 403}:
+                break
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}:{model_name}"
+    ms = round((time.perf_counter() - t_start) * 1000)
+    return {
+        "gemini_configured": True,
+        "configured_model": cfg_model or None,
+        "configured_model_retired": cfg_model in _UNAVAILABLE_MODELS,
+        "status": "error",
+        "reachable": False,
+        "model_used": None,
+        "http_status": last_status,
+        "latency_ms": ms,
+        "error_detail": last_err,
+    }
 
 
 def generate_assistant_reply(
@@ -768,22 +1110,28 @@ def generate_assistant_reply(
         profile=profile if use_context else None,
     )
 
+    t_start = time.perf_counter()
     if not settings.gemini_api_key:
         reply = _deterministic_fallback(clean_question, facts, use_context)
         return {
             "reply": reply,
             "mode": "deterministic_fallback",
             "model": None,
+            "latency_ms": round((time.perf_counter() - t_start) * 1000),
+            "error_code": "missing_key",
+            "error_detail": "GEMINI_API_KEY not configured",
             "context_shared": use_context,
-            "verified_facts": facts,
-            "warning": "Gemini API key is not configured on the backend; returned verified calculation summary.",
+            "suggested_screen": facts.get("suggested_screen"),
+            "follow_up_prompts": _build_follow_ups(clean_question, facts),
+            "verified_facts": facts if use_context else {},
+            "warning": "AI service is not configured on the server; showing verified guidance.",
         }
 
     try:
         import httpx
 
         system_instruction = (
-            "You are SpendWise AI, an educational personal finance assistant focused on India (INR). "
+            "You are SpendWise AI, a friendly, educational personal finance assistant focused on India (INR). "
             "STRICT RULES:\n"
             "1. Use ONLY the verified backend numbers provided in VERIFIED_FACTS JSON. Never invent or guess balances, rates, tenures, or EMIs.\n"
             "2. If interest rate, repayment period, monthly income, or expenses are missing in VERIFIED_FACTS, explicitly ask the user for those missing details instead of assuming them.\n"
@@ -791,8 +1139,9 @@ def generate_assistant_reply(
             "4. Never guarantee investment returns or loan approval.\n"
             "5. Never claim to execute real bank transactions, change balances, or delete records.\n"
             "6. Format INR numbers strictly with Indian commas (1 lakh = ₹1,00,000; 10 lakh = ₹10,00,000).\n"
-            "7. Match the exact language of USER_QUESTION: if written in English, reply ONLY in clear, simple English (never switch to Tamil or Tanglish). Reply in Tamil or Tanglish ONLY when USER_QUESTION itself uses Tamil script or Tanglish words (e.g., 'enaku', 'iruku', 'kadan', 'enna', 'panna'). Keep INR figures and common abbreviations (EMI, FD, RD, SIP, STP, SWP, APR).\n"
-            "8. Keep explanations concise, structured, and easy to act on."
+            "7. Match the exact language of USER_QUESTION: if written in English, reply ONLY in clear, simple English (never switch to Tamil or Tanglish). Reply in Tamil or Tanglish ONLY when USER_QUESTION itself uses Tamil script or Tanglish words (e.g., 'enaku', 'iruku', 'kadan', 'enna', 'panna', 'pathi', 'sollu'). Keep INR figures and common abbreviations (EMI, FD, RD, SIP, STP, SWP, APR).\n"
+            "8. Answer the user's ACTUAL question directly and conversationally. Do NOT dump unrelated balances, net worth, or emergency fund details on greetings or general financial education questions.\n"
+            "9. Use clean Markdown (short headings, bold labels, bullet points, or a table for comparisons) without repeating headings."
         )
         # Include recent sanitized turns for follow-up continuity (strictly same user/conversation).
         contents: list[dict[str, Any]] = []
@@ -803,23 +1152,24 @@ def generate_assistant_reply(
                 if t_text:
                     contents.append({"role": role, "parts": [{"text": t_text}]})
 
-        # Strip personal balances when consent was withheld while keeping explicit question math.
+        # Strip personal balances when consent was withheld OR when query is a pure concept/greeting.
         prompt_facts = facts if use_context else {
             k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error"}
         }
-        prompt = (
-            f"USER_QUESTION:\n{clean_question}\n\n"
-            f"VERIFIED_FACTS (authoritative backend calculations; personal balances omitted if consent withheld):\n{prompt_facts}\n\n"
-            "Provide an educational, assumption-transparent response referencing ONLY verified numbers."
+        ctx_line = (
+            f"VERIFIED_FACTS (authoritative backend numbers):\n{prompt_facts}"
+            if use_context and prompt_facts
+            else "Personal financial context sharing is OFF or not needed for this general question. Answer directly without referencing any user balances."
         )
+        prompt = f"USER_QUESTION:\n{clean_question}\n\n{ctx_line}"
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
         candidate_models: list[str] = []
-        for m in (settings.gemini_model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+        for m in (settings.gemini_model, *_VERIFIED_FALLBACK_MODELS):
             if m and m not in candidate_models and m not in _UNAVAILABLE_MODELS:
                 candidate_models.append(m)
         if not candidate_models:
-            candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+            candidate_models = list(_VERIFIED_FALLBACK_MODELS)
 
         payload = {
             "system_instruction": {"parts": [{"text": system_instruction}]},
@@ -830,14 +1180,13 @@ def generate_assistant_reply(
         data: dict[str, Any] | None = None
         used_model = candidate_models[0]
         last_exc: Exception | None = None
-        import time as _time
 
         # Strict wall-clock budget (22s max across all fallback models) so the backend
         # always responds well inside Flutter's request timeout with either Gemini or fallback.
         total_budget_s = min(22.0, float(settings.gemini_timeout_seconds))
-        deadline = _time.monotonic() + total_budget_s
+        deadline = time.monotonic() + total_budget_s
         for model_name in candidate_models:
-            remaining = deadline - _time.monotonic()
+            remaining = deadline - time.monotonic()
             if remaining <= 1.0:
                 if last_exc is None:
                     last_exc = httpx.TimeoutException("Gemini total time budget exceeded.")
@@ -856,10 +1205,10 @@ def generate_assistant_reply(
                     if res.status_code == 429:
                         ra = res.headers.get("Retry-After")
                         wait_s = min(1.0, float(ra)) if (ra and ra.isdigit()) else 0.4
-                        if deadline - _time.monotonic() > wait_s + 2.0:
-                            _time.sleep(wait_s)
+                        if deadline - time.monotonic() > wait_s + 2.0:
+                            time.sleep(wait_s)
                     logger.warning(
-                        "Gemini model '%s' returned HTTP %s; trying next supported model.",
+                        "Gemini FAIL model=%s status=%s; trying next supported model.",
                         model_name,
                         res.status_code,
                     )
@@ -870,9 +1219,9 @@ def generate_assistant_reply(
                 break
             except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
                 last_exc = net_exc
-                if model_name != candidate_models[-1] and (deadline - _time.monotonic()) > 2.5:
+                if model_name != candidate_models[-1] and (deadline - time.monotonic()) > 2.5:
                     logger.warning(
-                        "Gemini model '%s' transient %s; trying next supported model.",
+                        "Gemini TRANSIENT model=%s err=%s; trying next supported model.",
                         model_name,
                         type(net_exc).__name__,
                     )
@@ -885,7 +1234,7 @@ def generate_assistant_reply(
                 if (
                     http_exc.response.status_code in {404, 429, 503}
                     and model_name != candidate_models[-1]
-                    and (deadline - _time.monotonic()) > 2.5
+                    and (deadline - time.monotonic()) > 2.5
                 ):
                     continue
                 raise
@@ -896,41 +1245,56 @@ def generate_assistant_reply(
         text = "".join(str(p.get("text", "")) for p in parts).strip()
         if not text:
             raise RuntimeError("Gemini returned an empty or blocked response.")
+        latency_ms = round((time.perf_counter() - t_start) * 1000)
+        logger.info("Gemini OK model=%s latency_ms=%d ctx=%s", used_model, latency_ms, use_context)
         return {
             "reply": text,
             "mode": "gemini",
             "model": used_model,
+            "latency_ms": latency_ms,
             "context_shared": use_context,
             "suggested_screen": facts.get("suggested_screen"),
+            "follow_up_prompts": _build_follow_ups(clean_question, facts),
             "verified_facts": prompt_facts,
             "warning": None,
         }
     except Exception as exc:
+        latency_ms = round((time.perf_counter() - t_start) * 1000)
         detail = type(exc).__name__
         status_code = None
         if hasattr(exc, "response") and getattr(exc, "response", None) is not None:
             status_code = int(exc.response.status_code)
-            detail = f"{detail} HTTP {status_code}"
-        logger.warning("Gemini request failed (%s); returning deterministic fallback.", detail)
+            detail = f"HTTP_{status_code}"
+        logger.warning(
+            "Gemini FAIL latency_ms=%d detail=%s; returning question-specific fallback.",
+            latency_ms,
+            detail,
+        )
         if status_code == 429:
             err_code = "rate_limit"
-            warn = "The AI service is currently busy. Please retry shortly. Showing verified calculation summary instead."
+            warn = "AI service is currently busy (rate limit). Showing verified calculation guidance."
         elif status_code in {401, 403}:
             err_code = "auth_error"
-            warn = "AI provider authentication failed on the server. Showing verified calculation summary instead."
+            warn = "AI provider authentication failed on server. Showing verified calculation guidance."
+        elif status_code == 404:
+            err_code = "model_unavailable"
+            warn = "Configured AI model is unavailable. Showing verified calculation guidance."
         elif "Timeout" in type(exc).__name__:
             err_code = "timeout"
-            warn = "The AI service took too long to respond. Please retry. Showing verified calculation summary instead."
+            warn = "AI service timed out. Please retry for a conversational answer."
         else:
             err_code = "provider_error"
-            warn = "AI responses are temporarily unavailable. You can still use the financial planners. Showing verified calculation summary instead."
+            warn = "AI service is temporarily unavailable. Showing verified guidance."
         return {
             "reply": _deterministic_fallback(clean_question, facts, use_context),
             "mode": "deterministic_fallback",
             "model": None,
+            "latency_ms": latency_ms,
             "error_code": err_code,
+            "error_detail": detail,
             "context_shared": use_context,
             "suggested_screen": facts.get("suggested_screen"),
+            "follow_up_prompts": _build_follow_ups(clean_question, facts),
             "verified_facts": facts if use_context else {
                 k: v for k, v in facts.items() if k in {"purchase_analysis", "purchase_validation_error"}
             },

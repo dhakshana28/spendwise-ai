@@ -7,6 +7,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.ai_assistant.assistant import (
+    check_gemini_connectivity,
     classify_assistant_collections,
     generate_assistant_reply,
     needs_financial_context,
@@ -517,6 +518,15 @@ async def list_stress_tests(
 
 
 # --- AI Financial Assistant (Module 18) ---
+@router.get("/assistant/diagnostics", tags=["AI Assistant"])
+async def assistant_diagnostics(
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+):
+    """Safely probe live server -> Gemini connectivity (never exposes API keys)."""
+    return check_gemini_connectivity(settings)
+
+
 @router.post("/assistant/message", tags=["AI Assistant"])
 async def assistant_message(
     payload: AssistantMessageRequest,

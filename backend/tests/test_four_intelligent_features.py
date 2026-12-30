@@ -268,15 +268,19 @@ def test_purchase_optimiser_integrates_budget_sts_calendar_and_portfolio_risk(cl
         headers=u,
         json={"name": "Home Loan", "category": "home_loan", "outstanding_balance": 1000000, "monthly_emi": 20000, "annual_interest_rate": 8.5},
     )
-    client.post(
-        "/api/v1/financial-profile",
-        headers=u,
-        json={
-            "monthly_take_home_salary": 90000,
-            "monthly_living_expenses_estimate": 20000,
-            "existing_obligations_estimate": 20000,
-            "preferred_emergency_months": 6,
-        },
+    assert (
+        client.put(
+            "/api/v1/profile",
+            headers=u,
+            json={
+                "full_name": "Opt User",
+                "monthly_take_home_salary": 90000,
+                "monthly_living_expenses_estimate": 20000,
+                "existing_obligations_estimate": 20000,
+                "preferred_emergency_months": 6,
+            },
+        ).status_code
+        == 200
     )
     # Budget includes 35k essentials + 20k Loan repayments (must NOT double count!) + 10k Savings
     client.put(
@@ -479,14 +483,18 @@ def test_assistant_intent_routing_and_ml_forecast_in_purchase_optimiser(client: 
         headers=u,
         json={"bank_name": "HDFC", "nickname": "Main", "opening_balance": 500000},
     ).json()["id"]
-    client.post(
-        "/api/v1/financial-profile",
-        headers=u,
-        json={
-            "monthly_take_home_salary": 95000,
-            "monthly_living_expenses_estimate": 20000,
-            "preferred_emergency_months": 6,
-        },
+    assert (
+        client.put(
+            "/api/v1/profile",
+            headers=u,
+            json={
+                "full_name": "ML User",
+                "monthly_take_home_salary": 95000,
+                "monthly_living_expenses_estimate": 20000,
+                "preferred_emergency_months": 6,
+            },
+        ).status_code
+        == 200
     )
     # Seed 8 distinct historical months of realistic essential expenses (~₹48k–₹56k/mo)
     for idx, (yr, mo, amt) in enumerate([
@@ -528,5 +536,75 @@ def test_assistant_intent_routing_and_ml_forecast_in_purchase_optimiser(client: 
     assert ml_ctx["source"] == "ml_expense_forecast"
     assert ml_ctx["applied_to_feasibility"] is True
     assert any("ML-forecasted" in msg for msg in body["integrated_context"]["integration_adjustments"])
+
+
+def test_conversational_fallback_is_question_specific_never_generic_summary(client: TestClient):
+    from app.ai_assistant.assistant import needs_financial_context
+
+    # Pure greetings & concept questions skip personal Firestore reads
+    assert needs_financial_context("Hi") is False
+    assert needs_financial_context("What is SIP?") is False
+    assert needs_financial_context("What is a home loan?") is False
+    assert needs_financial_context("What is the difference between FD and RD?") is False
+    assert needs_financial_context("Enaku SWP pathi simple ah sollu.") is False
+
+    u = {"Authorization": "Bearer dev:u_ai_conv"}
+    client.post("/api/v1/accounts", headers=u, json={"bank_name": "HDFC", "nickname": "Sal", "opening_balance": 350000})
+    assert (
+        client.put(
+            "/api/v1/profile",
+            headers=u,
+            json={
+                "full_name": "Conv User",
+                "monthly_take_home_salary": 85000,
+                "monthly_living_expenses_estimate": 30000,
+                "existing_obligations_estimate": 15000,
+            },
+        ).status_code
+        == 200
+    )
+
+    # 1. Greeting -> friendly intro, NO profile dump, NO generic summary header
+    r_hi = client.post("/api/v1/assistant/message", headers=u, json={"message": "Hi", "include_financial_context": True, "consent_confirmed": True}).json()
+    assert "SpendWise AI Summary" not in r_hi["reply"]
+    assert "Liquid funds" not in r_hi["reply"]
+    assert "Hello!" in r_hi["reply"]
+    assert r_hi["mode"] == "deterministic_fallback"
+    assert r_hi["error_code"] == "missing_key"
+    assert len(r_hi["follow_up_prompts"]) >= 2
+
+    # 2. SIP -> specific SIP answer, NO balances
+    r_sip = client.post("/api/v1/assistant/message", headers=u, json={"message": "What is SIP?", "include_financial_context": True, "consent_confirmed": True}).json()
+    assert "Systematic Investment Plan" in r_sip["reply"]
+    assert "₹3,50,000" not in r_sip["reply"]
+    assert "_Note:" not in r_sip["reply"]
+
+    # 3. FD vs RD -> Markdown comparison table
+    r_fdrd = client.post("/api/v1/assistant/message", headers=u, json={"message": "What is the difference between FD and RD?", "include_financial_context": False, "consent_confirmed": False}).json()
+    assert "| Feature |" in r_fdrd["reply"]
+    assert r_fdrd["verified_facts"] == {}
+
+    # 4. Home loan -> explains down payment, EMI, interest & tenure
+    r_hl = client.post("/api/v1/assistant/message", headers=u, json={"message": "What is a home loan?", "include_financial_context": False, "consent_confirmed": False}).json()
+    assert "Down payment" in r_hl["reply"] and "EMI" in r_hl["reply"]
+
+    # 5. Tanglish SWP -> Tanglish explanation without personal balances
+    r_swp = client.post("/api/v1/assistant/message", headers=u, json={"message": "Enaku SWP pathi simple ah sollu.", "include_financial_context": True, "consent_confirmed": True}).json()
+    assert "Systematic Withdrawal Plan" in r_swp["reply"]
+    assert "Liquid funds" not in r_swp["reply"]
+
+    # 6. Monthly surplus -> ONLY cash flow & exact surplus (85k - 30k - 15k = 40k), NO generic dump
+    r_sur = client.post("/api/v1/assistant/message", headers=u, json={"message": "What is my monthly surplus?", "include_financial_context": True, "consent_confirmed": True}).json()
+    assert "₹40,000" in r_sur["reply"]
+    assert "Emergency runway" not in r_sur["reply"]
+
+    # 7. Diagnostics endpoint never exposes API keys
+    r_diag = client.get("/api/v1/assistant/diagnostics", headers=u)
+    assert r_diag.status_code == 200
+    assert r_diag.json()["gemini_configured"] is False
+    assert r_diag.json()["status"] == "missing_key"
+    assert "aiza" not in str(r_diag.json()).lower()
+    assert "x-goog-api-key" not in str(r_diag.json()).lower()
+
 
 

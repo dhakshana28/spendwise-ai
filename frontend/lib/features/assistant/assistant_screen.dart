@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:provider/provider.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
@@ -38,14 +39,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   static const int _maxMessageLength = 2000;
 
   static const _prompts = [
+    'Hi',
+    'What is SIP?',
+    'What is the difference between FD and RD?',
+    'What is my monthly surplus?',
+    'How much can I safely spend?',
     'I have 10 lakh rupees. Can I buy a car using a loan?',
-    'How much SIP can I afford with my monthly salary?',
-    'How much money do I need for retirement?',
-    'Explain the difference between SIP, STP and SWP.',
-    'How much should I save for my child\'s education?',
-    'How much of my bank deposits is covered under DICGC?',
-    'Enaku 5 lakh iruku, enna financial options iruku?',
-    'Ennoda monthly expense base panni loan afford panna mudiyuma?',
+    'Explain retirement planning.',
+    'Enaku SWP pathi simple ah sollu.',
   ];
 
   @override
@@ -330,6 +331,10 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           'mode': res['mode'],
           'warning': res['warning'],
           'suggested_screen': res['suggested_screen'],
+          'follow_up_prompts': (res['follow_up_prompts'] as List?)
+              ?.map((e) => e.toString())
+              .toList(),
+          'retryPrompt': res['mode'] == 'deterministic_fallback' ? text : null,
         });
       });
       _scrollToBottom();
@@ -524,12 +529,69 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                 ? 'Gemini AI'
                                 : (isUnavailable
                                       ? 'AI Service Unavailable'
-                                      : 'Verified Calculation Mode'));
+                                      : 'Calculation Mode'));
                       final badgeColor = isGemini
                           ? AppColors.accent
                           : (isUnavailable
                                 ? AppColors.warning
                                 : AppColors.info);
+                      final followUps =
+                          (m['follow_up_prompts'] as List<String>?) ?? const [];
+
+                      final mdStyle =
+                          MarkdownStyleSheet.fromTheme(
+                            Theme.of(context),
+                          ).copyWith(
+                            p: TextStyle(
+                              color: scheme.onSurface,
+                              fontSize: 14,
+                              height: 1.48,
+                            ),
+                            strong: TextStyle(
+                              color: scheme.onSurface,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            h1: TextStyle(
+                              color: scheme.onSurface,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              height: 1.35,
+                            ),
+                            h2: TextStyle(
+                              color: scheme.onSurface,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              height: 1.35,
+                            ),
+                            h3: TextStyle(
+                              color: scheme.primary,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              height: 1.35,
+                            ),
+                            listBullet: TextStyle(
+                              color: scheme.primary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            tableBorder: TableBorder.all(
+                              color: scheme.outlineVariant,
+                              width: 0.8,
+                            ),
+                            tableCellsPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            tableHead: TextStyle(
+                              color: scheme.onSurface,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
+                            tableBody: TextStyle(
+                              color: scheme.onSurface,
+                              fontSize: 12.5,
+                            ),
+                          );
 
                       return Align(
                         alignment: isUser
@@ -537,7 +599,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                             : Alignment.centerLeft,
                         child: Container(
                           constraints: BoxConstraints(
-                            maxWidth: MediaQuery.of(context).size.width * 0.86,
+                            maxWidth: MediaQuery.of(context).size.width * 0.88,
                           ),
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(14),
@@ -553,65 +615,44 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (!isUser &&
-                                  m['text'].toString().length > 360) ...[
-                                Text(
-                                  m['text']
-                                      .toString()
-                                      .split('\n\n')
-                                      .first
-                                      .trim(),
-                                  style: TextStyle(
-                                    color: scheme.onSurface,
-                                    height: 1.45,
-                                  ),
-                                ),
-                                Theme(
-                                  data: Theme.of(
-                                    context,
-                                  ).copyWith(dividerColor: Colors.transparent),
-                                  child: ExpansionTile(
-                                    tilePadding: EdgeInsets.zero,
-                                    dense: true,
-                                    title: Text(
-                                      'See full explanation',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: scheme.primary,
-                                      ),
-                                    ),
-                                    children: [
-                                      Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          m['text'].toString(),
-                                          style: TextStyle(
-                                            color: scheme.onSurface,
-                                            fontSize: 13,
-                                            height: 1.45,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ] else
+                              if (isUser)
                                 Text(
                                   m['text'].toString(),
-                                  style: TextStyle(
-                                    color: isUser
-                                        ? Colors.white
-                                        : scheme.onSurface,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
                                     height: 1.45,
                                   ),
+                                )
+                              else
+                                MarkdownBody(
+                                  data: m['text'].toString(),
+                                  selectable: true,
+                                  shrinkWrap: true,
+                                  styleSheet: mdStyle,
+                                  // Sanitise unsafe external links & embedded content strictly.
+                                  onTapLink: (_, href, _) {
+                                    if (href != null &&
+                                        href.startsWith('https://')) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'External links are disabled for your safety.',
+                                          ),
+                                          duration: Duration(seconds: 2),
+                                        ),
+                                      );
+                                    }
+                                  },
                                 ),
                               if (warning != null && warning.isNotEmpty) ...[
-                                const SizedBox(height: 6),
+                                const SizedBox(height: 8),
                                 Text(
                                   warning,
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 11.5,
                                     color: scheme.onSurfaceVariant,
                                     fontStyle: FontStyle.italic,
                                   ),
@@ -701,6 +742,31 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                         child: const Text('Retry'),
                                       ),
                                   ],
+                                ),
+                              ],
+                              if (!isUser &&
+                                  followUps.isNotEmpty &&
+                                  i == _messages.length - 1 &&
+                                  !_sending) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: followUps
+                                      .take(3)
+                                      .map(
+                                        (fp) => ActionChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: Text(
+                                            fp,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                          onPressed: () => _send(fp),
+                                        ),
+                                      )
+                                      .toList(),
                                 ),
                               ],
                             ],

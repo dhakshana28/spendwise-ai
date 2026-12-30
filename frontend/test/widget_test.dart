@@ -1324,16 +1324,16 @@ void main() {
         await tester.enterText(find.byType(TextField), '   ');
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pumpAndSettle();
-        expect(find.text('Verified Calculation Mode'), findsNothing);
+        expect(find.text('Calculation Mode'), findsNothing);
 
-        // Valid message shows Verified Calculation Mode + warning text
+        // Valid message shows Calculation Mode + warning text
         await tester.enterText(
           find.byType(TextField),
           '10 lakh car with 3 lakh dp',
         );
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pumpAndSettle();
-        expect(find.text('Verified Calculation Mode'), findsOneWidget);
+        expect(find.text('Calculation Mode'), findsOneWidget);
         expect(find.textContaining('temporarily unavailable'), findsOneWidget);
         expect(find.byTooltip('Copy response'), findsOneWidget);
 
@@ -1343,13 +1343,13 @@ void main() {
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pumpAndSettle();
         expect(find.text('AI Service Unavailable'), findsOneWidget);
-        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('Retry'), findsNWidgets(2));
 
         // Switching user clears previous user's chat completely
         auth.switchUser('uid_bob', 'bob@example.com');
         await tester.pumpAndSettle();
         expect(find.text('Ask SpendWise AI'), findsOneWidget);
-        expect(find.text('Verified Calculation Mode'), findsNothing);
+        expect(find.text('Calculation Mode'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -2566,6 +2566,73 @@ void main() {
           find.text('I want to understand financial risks'),
           findsOneWidget,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AiAssistantScreen renders Markdown headings/bold/table without raw ** or duplicate headings and shows follow-up chips',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final api = _buildMockApi(
+          responder: (path) => path.contains('/health')
+              ? {'status': 'ok'}
+              : {
+                  'conversation_id': 'md_1',
+                  'mode': 'deterministic_fallback',
+                  'warning': 'AI service unavailable. Showing verified guide.',
+                  'follow_up_prompts': [
+                    'What is FD laddering?',
+                    'Compare FD with SIP.',
+                  ],
+                  'reply':
+                      '### Fixed Deposit vs Recurring Deposit\n\n'
+                      'Compare **FD** and **RD** easily:\n\n'
+                      '| Feature | FD | RD |\n'
+                      '|---|---|---|\n'
+                      '| Deposit | Lump sum | Monthly |\n',
+                },
+        );
+        final auth = _FakeAuthController(
+          api: api,
+          userId: 'uid_md',
+          email: 'md@example.com',
+        );
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthController>.value(value: auth),
+              ChangeNotifierProvider<ExperienceController>.value(
+                value: ExperienceController(
+                  initialAdvanced: false,
+                  initialLanguage: 'en',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const AiAssistantScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField),
+          'Difference between FD and RD?',
+        );
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+
+        // Exactly ONE rendered heading (no duplication!) and zero raw ** symbols
+        expect(find.text('Fixed Deposit vs Recurring Deposit'), findsOneWidget);
+        expect(find.textContaining('**'), findsNothing);
+        expect(find.textContaining('###'), findsNothing);
+        expect(find.text('Calculation Mode'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('What is FD laddering?'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
